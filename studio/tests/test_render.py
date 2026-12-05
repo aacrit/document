@@ -3282,6 +3282,18 @@ def _one_quiet_stretch(burst_db, quiet_s, seed=3):
     return x + hiss
 
 
+def _assert_extent_hiss_refused(rep, out, vc):
+    """Issue #9 (founder 2026-12-04): hiss riding inside the speech extent is
+    found by its shape (noise-flat in 3 to 16 kHz, over 30 dB under the
+    speech), and voice-clean refuses a take that holds 200 ms or more of it
+    heard over -72 dBFS as levelled; the fix names the journaled neural rescue."""
+    ev = vc["evidence"]
+    assert rep["extent_hiss_s"] >= R.CLEAN_HISS_MIN_S
+    assert ev["extent_hiss_after_level_dbfs"] > R.CLEAN_AUDIBLE_DBFS and vc["status"] == "fail"
+    assert any("voice-clean" in o and "hiss inside the speech extent" in o for o in out)
+    assert "neural isolation, journaled per take" in ev["fix"]
+
+
 def _verdict(x, name):
     y, rep = R.clean_voice(x)
     g, _ = R.level_gain(y, R.DIALOGUE_LUFS)
@@ -3291,33 +3303,32 @@ def _verdict(x, name):
     return rep, out, lints(evs, "voice-clean")[-1], lints(evs, "voice-chop")[-1]
 
 
-@pytest.mark.xfail(strict=True, reason="founder ruling 2026-11-08: decide spectral vs neural on the founder's own takes from Nov 18; renew on Nov 21 if still undecided; issue #9, expires 2026-11-22")  # expires 2026-11-22 issue #9
 @pytest.mark.parametrize("quiet_s,burst_db", [(0.4, -55), (0.4, -62), (0.5, -55)])
-def test_t1f_open_hiss_on_an_unsteady_floor_is_caught(quiet_s, burst_db):
+def test_t1f_hiss_on_an_unsteady_floor_is_caught(quiet_s, burst_db):
     """attack2.py: the hiss runs on from the words, so it joins the speech
     extent; the denoise's cut of it sends the take to the gate alone, which
-    keeps it. Part of issue #9."""
+    keeps it. Issue #9, closed by the founder's ruling (2026-12-04): found by
+    its spectral shape and refused, never re-synthesised."""
     rep, out, vc, ch = _verdict(_one_quiet_stretch(burst_db, quiet_s), f"attack2-{quiet_s}-{-burst_db}")
-    assert out
+    assert rep["path"] == "gate-only"
+    _assert_extent_hiss_refused(rep, out, vc)
 
 
-@pytest.mark.xfail(strict=True, reason="founder ruling 2026-11-08: decide spectral vs neural on the founder's own takes from Nov 18; renew on Nov 21 if still undecided; issue #9, expires 2026-11-22")  # expires 2026-11-22 issue #9
 @pytest.mark.parametrize("burst_db", [-55, -60, -65])
-def test_t1f_open_hiss_in_every_pause_is_caught(burst_db):
+def test_t1f_hiss_in_every_pause_is_caught(burst_db):
     """attack.py with hiss in all six pauses, starting 120 ms after each word.
     Since the T1f review (a consonant bin within 150 ms of voiced speech is
-    speech, to a fixpoint) the hiss joins the speech extent and passes.
-    Part of issue #9."""
+    speech, to a fixpoint) the hiss joins the speech extent, where the gate
+    never reaches; issue #9 (founder 2026-12-04): voice-clean refuses it."""
     rep, out, vc, ch = _verdict(_hiss_in_pauses(burst_db, 6), f"attack-all-{-burst_db}")
-    assert out
+    _assert_extent_hiss_refused(rep, out, vc)
 
 
-@pytest.mark.xfail(strict=True, reason="founder ruling 2026-11-08: decide spectral vs neural on the founder's own takes from Nov 18; renew on Nov 21 if still undecided; issue #9, expires 2026-11-22")  # expires 2026-11-22 issue #9
 @pytest.mark.parametrize("gaps", [3, 1])
 @pytest.mark.parametrize("burst_db", [-55, -60, -65])
-def test_t1f_open_hiss_in_some_pauses_is_caught(burst_db, gaps):
+def test_t1f_hiss_in_some_pauses_is_caught(burst_db, gaps):
     rep, out, vc, ch = _verdict(_hiss_in_pauses(burst_db, gaps), f"attack-some-{-burst_db}-{gaps}")
-    assert out
+    _assert_extent_hiss_refused(rep, out, vc)
 
 
 def test_t1f_review_true_pauses_fall_back_to_the_floor_p90_when_there_are_too_few():
@@ -3502,16 +3513,44 @@ def _hiss_beside_words(h_db, dropout=False):
     return x
 
 
-@pytest.mark.xfail(strict=True, reason="founder ruling 2026-11-08: decide spectral vs neural on the founder's own takes from Nov 18; renew on Nov 21 if still undecided; issue #9, expires 2026-11-22")  # expires 2026-11-22 issue #9
-def test_t1f_open_hiss_beside_words_on_the_denoise_only_path_is_caught():
+def test_t1f_hiss_beside_words_on_the_denoise_only_path_is_caught():
     rep, out, vc, ch = _verdict(_hiss_beside_words(-60.0, True), "beside-60-dn")
-    assert out
+    _assert_extent_hiss_refused(rep, out, vc)
 
 
-@pytest.mark.xfail(strict=True, reason="founder ruling 2026-11-08: decide spectral vs neural on the founder's own takes from Nov 18; renew on Nov 21 if still undecided; issue #9, expires 2026-11-22")  # expires 2026-11-22 issue #9
-def test_t1f_open_hiss_beside_words_on_the_expander_path_is_caught():
+def test_t1f_hiss_beside_words_on_the_expander_path_is_caught():
     rep, out, vc, ch = _verdict(_hiss_beside_words(-60.0, False), "beside-60-exp")
-    assert rep["path"] == "expander" and out
+    assert rep["path"] == "expander"
+    _assert_extent_hiss_refused(rep, out, vc)
+
+
+def test_issue9_extent_hiss_is_judged_never_resynthesised(monkeypatch):
+    """Founder ruling 2026-12-04: spectral is editing, neural re-synthesis is
+    not. The hiss check only judges: the cleaned take is the same sample for
+    sample as without it, and a take with no such hiss (stray bins under a
+    -90 floor) passes as before."""
+    x = _hiss_in_pauses(-60.0, 6)
+    y, rep = R.clean_voice(x)
+    monkeypatch.setattr(R, "extent_hiss", lambda *a, **k: {})
+    y0, _ = R.clean_voice(x)
+    assert np.array_equal(y, y0) and rep["extent_hiss_s"] >= R.CLEAN_HISS_MIN_S
+    monkeypatch.undo()
+    _, out, vc, _ = _verdict(_speechlike(seed=3, hiss_db=-90.0)[0], "issue9-clean")
+    assert out == [] and vc["status"] == "pass" and vc["evidence"]["extent_hiss_after_level_dbfs"] is None
+
+
+def test_issue9_session_cleanup_follows_the_founder_ruling():
+    """Room tone at or under -72 dBFS after the high-pass: no cleanup;
+    otherwise spectral subtraction. Neural isolation is a journaled per-take
+    rescue; more than 1 line in 10 rescued means the session is re-recorded."""
+    assert R.CLEAN_AUDIBLE_DBFS == -72.0 and R.CLEAN_RESCUE_MAX_SHARE == 0.10
+    assert R.session_cleanup(-72.0)["cleanup"] == "off" and R.session_cleanup(-80.0)["cleanup"] == "off"
+    assert R.session_cleanup(-71.9)["cleanup"] == "spectral subtraction"
+    assert R.session_cleanup(None)["cleanup"] == "spectral subtraction"
+    assert R.session_cleanup(-65.0)["rescue"] == "neural isolation, journaled per take"
+    assert not R.session_cleanup(-65.0, lines=20, rescued=2)["rerecord"]               # 1 in 10: kept
+    s = R.session_cleanup(-65.0, lines=20, rescued=3)
+    assert s["rerecord"] and s["why"].startswith("re-record the session")
 
 
 def test_t1f_the_speech_extent_is_bit_identical_through_the_gate(monkeypatch):
