@@ -5262,6 +5262,17 @@ CLEAN_BESIDE_MAX_DBFS = -60.0       # their median, cleaned and levelled
 CLEAN_BESIDE_P90_MAX_DBFS = -55.0   # and their p90
 CLEAN_SILENT_DBFS = -120.0          # a take's live span runs from its first to its last 20 ms frame over this; digital
                                     # silence padding a take's ends is outside it and never counts as floor or pause
+# Founder ruling 2026-12-04 (closes issue #9): spectral subtraction is the cleanup chain; neural isolation is only a
+# journaled per-take rescue, and a session needing it on more than 1 line in 10 is re-recorded; a session whose room
+# tone measures -72 dBFS or lower after the high-pass gets no cleanup. Spectral is editing; neural re-synthesis is not.
+# Hiss the spectral chain cannot tell from consonants (it rides inside the speech extent) is found by its shape and
+# refused, never re-synthesised: 10 ms consonant bins inside the extent, off voiced frames, that are noise-flat across
+# 3 to 16 kHz and more than CLEAN_NEAR_SPEECH_DB under the speech (a consonant is neither), for 200 ms or more in all,
+# heard over -72 dBFS in that band once cleaned and levelled
+CLEAN_HISS_MIN_S = 0.200            # at least this much of it in a take: 82 real Orpheus, Chatterbox and Kokoro takes hold 0 to
+                                    # 140 ms of such bins; the issue #9 probes 540 ms to 3.7 s
+CLEAN_AUDIBLE_DBFS = -72.0          # the founder's line: at or under this a floor is inaudible (room tone, score, residue)
+CLEAN_RESCUE_MAX_SHARE = 0.10       # a session whose takes need the neural rescue on more than 1 line in 10 is re-recorded
 
 
 def _db(p: float) -> float:
@@ -5518,6 +5529,64 @@ def speech_extent(x: np.ndarray, before: dict) -> dict:
     return {"bins": ext, "frames": ef, "hf": hx, "pause_hf_db": pause_hf, "hot": hot, "near": near, "voiced": voiced}
 
 
+def _band_flatness(x: np.ndarray, nb: int) -> np.ndarray:
+    """Wiener entropy of each CLEAN_HF_BIN_S bin over CLEAN_HF_LO_HZ to
+    CLEAN_HF_HI_HZ only: about 0.56 for white noise, far lower for a
+    fricative's or a burst's shaped spectrum."""
+    h = int(round(CLEAN_HF_BIN_S * AUDIO_RATE))
+    m = min(nb, len(x) // h)
+    out = np.zeros(nb)
+    if m == 0:
+        return out
+    F = np.abs(np.fft.rfft(x[: m * h].astype(np.float64).reshape(m, h) * np.hanning(h), n=2 * h, axis=1)) ** 2 + 1e-30
+    f = np.fft.rfftfreq(2 * h, 1.0 / AUDIO_RATE)
+    F = F[:, (f >= CLEAN_HF_LO_HZ) & (f <= CLEAN_HF_HI_HZ)]
+    out[:m] = np.exp(np.mean(np.log(F), axis=1)) / np.mean(F, axis=1)
+    return out
+
+
+def extent_hiss(x: np.ndarray, y: np.ndarray, before: dict) -> dict:
+    """Founder ruling 2026-12-04 (issue #9): hiss inside the speech extent,
+    which the pause gate never reaches and the spectral chain cannot tell
+    from consonants. Found on the raw take ``x`` by spectral shape: consonant
+    bins of the extent off voiced frames whose 3 to 16 kHz band is noise-flat
+    (CLEAN_NOISE_FLATNESS) and more than CLEAN_NEAR_SPEECH_DB under the
+    speech. Measured on the take as used ``y``, in that band; the journal
+    judges it as levelled (voice-clean) by the level of its loudest
+    CLEAN_HISS_MIN_S, so a stray bin never refuses a take."""
+    e = speech_extent(x, before)
+    nb = len(e["bins"])
+    per = int(round(CLEAN_FRAME_S / CLEAN_HF_BIN_S))
+    vb = np.zeros(nb, bool)
+    vb[: min(nb, len(e["voiced"]) * per)] = np.repeat(e["voiced"], per)[:nb]
+    quiet = e["hf"] < before["speech_dbfs"] - CLEAN_NEAR_SPEECH_DB
+    hiss = np.flatnonzero(e["bins"] & e["hot"] & ~vb & quiet & (_band_flatness(x, nb) > CLEAN_NOISE_FLATNESS))
+    need = int(round(CLEAN_HISS_MIN_S / CLEAN_HF_BIN_S))
+    hy = hf_bins(y)
+    lv = np.sort(hy[hiss[hiss < len(hy)]])[::-1]
+    return {"extent_hiss_bins": int(len(hiss)), "extent_hiss_s": round(len(hiss) * CLEAN_HF_BIN_S, 3),
+            "extent_hiss_at_s": [round(float(i) * CLEAN_HF_BIN_S, 3) for i in hiss[:20]],
+            "extent_hiss_max_db": round(float(lv[0]), 2) if len(lv) else None,
+            "extent_hiss_judged_db": round(float(lv[need - 1]), 2) if len(lv) >= need else None}
+
+
+def session_cleanup(room_tone_dbfs: float | None, lines: int = 0, rescued: int = 0) -> dict:
+    """Founder ruling 2026-12-04 (issue #9), for a recorded session of real
+    takes: the cleanup chain is spectral subtraction, off altogether when the
+    session's room tone measures CLEAN_AUDIBLE_DBFS or lower after the
+    high-pass; neural isolation is only a journaled per-take rescue, and a
+    session that needed it on more than CLEAN_RESCUE_MAX_SHARE of its lines
+    is re-recorded. ``rescued`` counts the lines rescued so far."""
+    off = room_tone_dbfs is not None and room_tone_dbfs <= CLEAN_AUDIBLE_DBFS
+    rerecord = lines > 0 and rescued / lines > CLEAN_RESCUE_MAX_SHARE
+    return {"cleanup": "off" if off else "spectral subtraction", "room_tone_dbfs": room_tone_dbfs,
+            "room_tone_max_dbfs": CLEAN_AUDIBLE_DBFS, "rescue": "neural isolation, journaled per take",
+            "lines": lines, "rescued": rescued, "rescue_max_share": CLEAN_RESCUE_MAX_SHARE, "rerecord": rerecord,
+            "why": ("re-record the session: " if rerecord else "") + (
+                f"room tone {room_tone_dbfs:g} dBFS after the high-pass, at or under {CLEAN_AUDIBLE_DBFS:g}: no cleanup"
+                if off else "spectral subtraction (editing); neural re-synthesis only as a journaled rescue")}
+
+
 def true_pause_mask(x: np.ndarray, before: dict, live: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """T1f (CoS final design): the true pauses are the live frames outside the
     speech extent (``speech_extent``). Returns (true pauses, near speech,
@@ -5744,7 +5813,7 @@ def clean_voice(x: np.ndarray) -> tuple[np.ndarray, dict]:
         st.pop("_px")
         y, pg, after, tp, beside, hfc, _ = finish(x.astype(np.float32))
     rep.update(cleaned=True, path=path, first_pass=first, denoise=den if path != "gate-only" else None, gate=gate,
-               consonant_fallback=consonant_fallback, pause_gate=pg, **st, **tp, **beside, **hfc,
+               consonant_fallback=consonant_fallback, pause_gate=pg, **st, **tp, **beside, **hfc, **extent_hiss(x, y, before),
                pause_share=round(pause_share, 4), floor_spread_db=round(spread, 2),
                measure_ok=not (pause_why or spread_why), measure_why=pause_why + spread_why,
                pause_why=pause_why, spread_why=spread_why,
@@ -5854,6 +5923,9 @@ def _journal_clean(journal: Journal, unit: str, rep: dict, level: float | None, 
     nbes = rep.get("beside_frames", 0)
     beside_ok = nbes == 0 or (bes is not None and bes90 is not None and bes < CLEAN_BESIDE_MAX_DBFS
                               and bes90 < CLEAN_BESIDE_P90_MAX_DBFS)
+    # founder ruling 2026-12-04 (issue #9): hiss inside the speech extent, found by its spectral shape, heard over -72
+    hiss = None if rep.get("extent_hiss_judged_db") is None else round(rep["extent_hiss_judged_db"] + lift, 2)
+    hiss_ok = hiss is None or hiss <= CLEAN_AUDIBLE_DBFS
     pg = rep.get("pause_gate") or {}
     journal.decision("assembly", f"{unit} pause gate: {pg.get('regions', 0)} true pauses, {pg.get('gated_s', 0):g} s, "
                      f"turned down {pg.get('depth_db', CLEAN_PAUSE_GATE_DB):g} dB",
@@ -5867,7 +5939,7 @@ def _journal_clean(journal: Journal, unit: str, rep: dict, level: float | None, 
                                               "beside-word frames, judged by the beside-word limit"))
     out = []
     ok = (floor_levelled is not None and floor_levelled < CLEAN_FLOOR_MAX_DBFS and abs(rep["speech_change_db"]) <= CLEAN_SPEECH_TOL_DB
-          and pause_ok and loudest_ok)
+          and pause_ok and loudest_ok and hiss_ok)
     journal.lint("voice-clean", ok, stage="assembly", phase="preflight", unit=unit, severity=sev, grammar="A19, T1f",
                  evidence={"measure": "median power of the raw take's quietest 10% of 20 ms frames, on the cleaned and "
                                       "levelled line, and of its true pauses (live frames outside the speech extent; the floor "
@@ -5892,14 +5964,25 @@ def _journal_clean(journal: Journal, unit: str, rep: dict, level: float | None, 
                            "heard_note": "the floor frames that are not digital silence are judged by the beside-word limit",
                            "true_pause_p90_after_level_dbfs": None if rep.get("true_pause_p90_dbfs") is None else
                            round(rep["true_pause_p90_dbfs"] + lift, 2),
+                           "extent_hiss_after_level_dbfs": hiss, "extent_hiss_s": rep.get("extent_hiss_s"),
+                           "extent_hiss_at_s": rep.get("extent_hiss_at_s"), "extent_hiss_max_dbfs": CLEAN_AUDIBLE_DBFS,
+                           "extent_hiss_note": "10 ms bins inside the speech extent, off voiced frames, noise-flat in 3 to 16 kHz "
+                                               "and over 30 dB under the speech: hiss the spectral chain cannot tell from "
+                                               "consonants; judged by its loudest 200 ms in that band, cleaned and levelled "
+                                               "(founder ruling 2026-12-04, issue #9)",
                            "speech_change_db": rep["speech_change_db"], "tolerance_db": CLEAN_SPEECH_TOL_DB,
-                           "snr_before_db": b["snr_db"], "snr_after_db": a["snr_db"], "fix": None if ok else "re-render the take"})
+                           "snr_before_db": b["snr_db"], "snr_after_db": a["snr_db"],
+                           "fix": None if ok else ("re-render the take; when only the hiss inside the speech extent fails it, a "
+                                                   "rescue by neural isolation, journaled per take, may stand in (founder "
+                                                   "2026-12-04)" if not hiss_ok else "re-render the take")})
     if not ok:
         out.append(f"{unit} (voice-clean: floor {floor_levelled} dBFS after levelling"
                    + (f", {heard} dBFS where not digital silence" if heard is not None and heard != floor_levelled else "")
                    + (f", true pauses {pause_lvl} dBFS" + (" (floor p90, too few true pauses)" if fallback else "")
                       if not pause_ok else "")
                    + (f", loudest true pause {loudest} dBFS at {rep.get('loudest_pause_at_s')} s" if not loudest_ok else "")
+                   + (f", {rep.get('extent_hiss_s')} s of hiss inside the speech extent at {hiss} dBFS (spectral cleanup "
+                      "cannot part it from consonants: re-render, or a journaled neural rescue)" if not hiss_ok else "")
 
                    + f", speech {rep['speech_change_db']:+.2f} dB{', denoise only' if denoise_only else ''})")
     # CoS (2026-10-10): the beside-word limit warns, never refuses; the founder judges the residue by ear
@@ -5910,7 +5993,8 @@ def _journal_clean(journal: Journal, unit: str, rep: dict, level: float | None, 
                            "verdict": ("0 ungated frames beside words: everything outside speech is gated" if not nbes else
                                        None if beside_ok else "over the warning thresholds: listen on the released film"),
                            "note": "residue within about 60 to 150 ms of words, partly masked by the word and the underscore; "
-                                   "warn only (CoS 2026-10-10); the next remedy is a neural speech denoiser"})
+                                   "warn only (CoS 2026-10-10); hiss inside the speech extent is voice-clean's (founder "
+                                   "2026-12-04): spectral cleanup by default, neural isolation only as a journaled per-take rescue"})
     pause_why = rep.get("pause_why", [])
     sc = rep.get("speech_chop_share", 0.0)
     chop_bad = sc > CLEAN_CHOP_MAX_SHARE
