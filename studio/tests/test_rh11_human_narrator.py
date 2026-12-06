@@ -261,8 +261,9 @@ def _take(noise_dbfs, seconds=3.0, seed=3):
 
 
 def test_the_session_ruling_sets_the_cleanup():
-    assert R.human_session({"session": {"room_tone_dbfs": -74.3}, "lines": {"a": {}}})["cleanup"] == "off"
-    assert R.human_session({"session": {"room_tone_dbfs": -60.0}, "lines": {"a": {}}})["cleanup"] == "spectral subtraction"
+    # founder ruling 2026-12-06: every human read is cleaned, whatever the room measured raw
+    assert R.human_session({"session": {"room_tone_dbfs": -74.3}, "lines": {"a": {}}})["cleanup"] == R.HUMAN_CLEANUP
+    assert R.human_session({"session": {"room_tone_dbfs": -60.0}, "lines": {"a": {}}})["cleanup"] == R.HUMAN_CLEANUP
     rows = {str(i): ({"rescued": True} if i < 2 else {}) for i in range(10)}
     assert R.human_session({"session": {"room_tone_dbfs": -60.0}, "lines": rows})["rerecord"] is True
     assert R.human_session(None) is None
@@ -273,7 +274,8 @@ def test_a_human_take_has_no_profile_and_no_eq_and_is_judged_at_72():
     quiet = R.human_session({"session": {"room_tone_dbfs": -74.0}, "lines": {"N1": {}}})
     y, _, rec = R.process_take(_take(-95), ln, {"warmth": {"db": 3}}, None, human=quiet)
     assert rec["cleaned"]["human"] and rec["profile"] is None and rec["eq"] is None
-    assert rec["cleaned"]["path"].startswith("none")                   # a quiet room: no cleanup at all
+    assert rec["cleaned"]["path"] == "spectral subtraction"            # no word times: the gate never runs
+    assert rec["cleaned"]["gate"] is None
     assert R.human_clean_verdict(rec["cleaned"], rec["level"])["ok"]
     noisy = R.human_session({"session": {"room_tone_dbfs": -55.0}, "lines": {"N1": {}}})
     _, _, rec2 = R.process_take(_take(-40), ln, None, None, human=noisy)
@@ -283,6 +285,46 @@ def test_a_human_take_has_no_profile_and_no_eq_and_is_judged_at_72():
     # a synthetic narration line still goes through clean_voice and is profiled
     _, _, syn = R.process_take(_take(-95), ln, None, None)
     assert not syn["cleaned"].get("human") and syn["profile"] is not None
+
+
+def _read(noise_dbfs, words=4, word_s=0.6, gap_s=1.0, seed=5):
+    """A read with real pauses: words of word_s with gap_s of room between them, and the word times the hub's
+    forced alignment would give."""
+    rng = np.random.default_rng(seed)
+    step = word_s + gap_s
+    n = int(words * step * R.AUDIO_RATE)
+    t = np.arange(n) / R.AUDIO_RATE
+    x = rng.standard_normal(n) * 10 ** (noise_dbfs / 20)
+    voiced = (t % step) < word_s
+    x = x + voiced * 0.2 * np.sin(2 * np.pi * 180 * t) * (1 + 0.3 * np.sin(2 * np.pi * 3 * t))
+    return x.astype(np.float32), [{"start_s": i * step, "end_s": i * step + word_s} for i in range(words)]
+
+
+def test_the_pause_gate_acts_only_between_the_founders_words():
+    """Founder ruling 2026-12-06: spectral subtraction plus the synthetic lines' pause gate, bounded by the read's own
+    word times: every sample inside a word and its guard is the spectral take, bit for bit; the pauses go down; a
+    floor the spectral chain alone leaves over -72 as levelled passes once the pauses are gated."""
+    ln = {"id": "N1", "kind": "narration", "text": "one two three"}
+    sess = R.human_session({"session": {"room_tone_dbfs": -74.0}, "lines": {"N1": {}}})
+    x, words = _read(-62)
+    y0, r0 = R.clean_human(x, sess)                                  # no words: spectral only
+    y1, r1 = R.clean_human(x, dict(sess, words=words))
+    assert r1["path"] == R.HUMAN_CLEANUP and r1["gate"]["regions"] >= 2 and r1["gate"]["gated_near_speech_frames"] == 0
+    n = int(R.CLEAN_FRAME_S * R.AUDIO_RATE)
+    guard = R.human_word_guard(len(x) // n, words)
+    inside = np.repeat(guard, n)[: len(x)]
+    assert np.array_equal(y0[: len(inside)][inside], y1[: len(inside)][inside])
+    assert r1["after"]["floor_dbfs"] < r0["after"]["floor_dbfs"] - 20
+    _, _, rec = R.process_take(x, ln, None, None, human=dict(sess, words=words))
+    assert R.human_clean_verdict(rec["cleaned"], rec["level"])["ok"]
+    assert "words" not in rec["cleaned"]["session"]                   # the record keeps the ruling, not the word list
+
+
+def test_human_take_carries_the_words_in_the_placed_spans_seconds():
+    rec = {"dur_s": 4.0, "extent": {"start_s": 1.0, "end_s": 3.0}, "words": [{"w": "a", "start_s": 1.2, "end_s": 1.5}]}
+    plan = {"human_timing": {"lines": {"N1": rec}}, "human_session": R.session_cleanup(-74.0, 1)}
+    sess, span = R.human_take(plan, {"id": "N1", "kind": "narration"})
+    assert span == (0.95, 3.12) and sess["words"] == [{"start_s": 0.25, "end_s": 0.55}]
 
 
 def test_a_human_take_is_read_from_its_main_channel_and_its_placed_span(tmp_path):
