@@ -453,6 +453,7 @@ def fit_report(src: dict, play: dict, fitted: dict, film: Path, timing: dict, ev
         g["grew_s"] = round(g["grew_s"] + float(e["lengthened_s"]), 4)
         g["for_lines"] += list(e.get("lines") or [e.get("unit")])
     for sid, g in grew.items():
+        g["for_lines"] = list(dict.fromkeys(g["for_lines"]))
         g["before_s"] = round(s0[sid]["end"] - s0[sid]["start"], 3)
         g["after_s"] = round(s1[sid]["end"] - s1[sid]["start"], 3)
 
