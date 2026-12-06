@@ -74,7 +74,76 @@ HOUSE_NARRATOR = {"id": "v-narrator", "engine": "kokoro", "voice": "af_aoede", "
 ENGINES = {
     "kokoro": {"model": "Kokoro-82M (hexgrad)", "licence": "Apache-2.0", "made_here": True},
     "orpheus": {"model": None, "licence": None, "made_here": False},     # takes made outside the engine (WSL)
+    # the founder's own read, recorded in the recording hub (RH-11; Agentique decision 2026-12-04). Its takes never
+    # enter the engine's repo or an Actions run: the film carries a timing manifest (durations, extents, word times,
+    # hashes), and the audio stays on the laptop (custody)
+    "human": {"model": None, "licence": None, "made_here": False},
 }
+
+# Three-class disclosure (founder ruling 2026-12-04, design section 7): who the narrator is, as printed. A human read
+# says so and keeps the readings' disclosure; a clone and a computer voice keep "computer voice" in their credit.
+VOICE_CLASSES = ("human", "clone", "computer")
+HUMAN_CREDIT = "Narrated by void's founder. Quoted words are read by a computer voice."
+CLONE_CREDIT = "Narrated by Void's voice, a computer voice cloned from its founder's own, with consent"
+CREDITS = {"human": HUMAN_CREDIT, "clone": CLONE_CREDIT, "computer": CREDIT}
+HUMAN_READINGS_SENTENCE = "Quoted words are read by a computer voice."
+# Words that say a voice is made by a machine. A human narrator's own sentence never holds one; a clone's or a
+# computer voice's credit always says "computer voice".
+_SYNTHETIC_WORDS = re.compile(r"\b(?:computer|synthes[iy]s|synthesi[sz]ed|synthetic|text[- ]to[- ]speech|clone[ds]?|"
+                              r"AI|artificial)\b", re.I)
+HUMAN_NARRATOR = {"id": "v-narrator", "engine": "human", "voice": "founder", "class": "human",
+                  "credit": HUMAN_CREDIT, "timing": "audio/voice.founder.json"}
+
+
+def voice_class(voice: dict | None) -> str:
+    """The narrator's disclosure class: ``human`` (a real read), ``clone`` (a computer voice cloned from a real
+    person's, with consent) or ``computer``. A declared ``class`` wins; else the human engine is human, and every
+    other engine is a computer voice."""
+    v = voice or {}
+    if v.get("class") in VOICE_CLASSES:
+        return v["class"]
+    return "human" if v.get("engine") == "human" else "computer"
+
+
+def disclosure_problems(voice: dict | None) -> list[str]:
+    """voice-disclosed, three-state, on a narrator cast voice's credit (design section 7). Both directions:
+    - human: the engine is ``human``; the credit says who reads it and never calls the narrator a machine (its first
+      sentence holds no synthetic word), and it says the quoted words are read by a computer voice;
+    - clone: the credit says "computer voice" and that it is cloned;
+    - computer: the credit says "computer voice" and claims no founder and no clone.
+    A computer or clone voice with no credit is left alone (sources.json then prints no narrator line); a human one
+    needs its credit, since only the credit says the readings are still computer voices."""
+    if not voice:
+        return []
+    cls, credit = voice_class(voice), str(voice.get("credit") or "").strip()
+    declared = voice.get("class")
+    out = []
+    if declared is not None and declared not in VOICE_CLASSES:
+        out.append(f"class {declared!r} is not one of {', '.join(VOICE_CLASSES)}")
+    if cls == "human" and voice.get("engine") != "human":
+        out.append(f"a human narrator's engine is \"human\", not {voice.get('engine')!r}: a synthetic take is never "
+                   "credited as a real read")
+    if voice.get("engine") == "human" and cls != "human":
+        out.append(f"the human engine is a real read: its class is human, not {cls!r}")
+    if cls == "human":
+        first = re.split(r"(?<=[.;])\s", credit, maxsplit=1)[0] if credit else ""
+        if not credit:
+            out.append(f"a human narrator needs its credit (\"{HUMAN_CREDIT}\"): it is what says the readings are "
+                       "still computer voices")
+        else:
+            if _SYNTHETIC_WORDS.search(first):
+                out.append(f"a human narrator's credit calls the narrator a machine: {first!r}")
+            if HUMAN_READINGS_SENTENCE.lower() not in credit.lower():
+                out.append(f"a human narrator's credit must say \"{HUMAN_READINGS_SENTENCE}\" (the readings are "
+                           "computer voices)")
+    elif credit:
+        if "computer voice" not in credit.lower():
+            out.append(f"a {cls} narrator's credit must say \"computer voice\": {credit!r}")
+        if cls == "clone" and "clone" not in credit.lower():
+            out.append(f"a cloned voice's credit must say it is cloned: {credit!r}")
+        if cls == "computer" and re.search(r"\bfounder\b|\bclone", credit, re.I):
+            out.append(f"a computer voice's credit claims a person or a clone: {credit!r}")
+    return out
 THREADS = 2
 MAX_RSS_MB = 6000.0
 SPEED_RANGE = (0.5, 2.0)
@@ -128,6 +197,11 @@ def narrator_problems(voice: dict | None, lock: dict | None = None) -> list[str]
                 "(the house narrator is filled in only when neither engine nor voice is named)"]
     if eng not in ENGINES:
         return []
+    if eng == "human":
+        # a real read: no speed, no pitch shift (no profile shift on a human voice), and its disclosure
+        # (its disclosure is the narrator-disclosed lint's: disclosure_problems)
+        return [f"{k} is a synthesis setting; a human narrator's read is never altered" for k in ("speed", "pitch_shift_st")
+                if k in voice]
     out = []
     ident = identity(voice)
     if ident["speed"] != ident["speed"] or not SPEED_RANGE[0] <= ident["speed"] <= SPEED_RANGE[1]:
@@ -403,7 +477,10 @@ def manifest_problems(film: Path, lines: list[dict], voice: dict | None, read_sh
     """A57 narrator-takes-voiced: every narration line's WAV, for a Kokoro narrator, must be a take the film's
     manifest (<film>/audio/voice.json) records under the narrator's current identity, for that line's current
     text. Orpheus and other engines are exempt (their takes are made outside the engine). A line whose WAV is
-    missing is left to sources-readable. Returns (problems, evidence)."""
+    missing is left to sources-readable. A human narrator is judged on its timing manifest (human_manifest_problems).
+    Returns (problems, evidence)."""
+    if (voice or {}).get("engine") == "human":
+        return human_manifest_problems(film, lines, voice, read_sha)
     if (voice or {}).get("engine") != "kokoro":
         return [], {"exempt": (voice or {}).get("engine")}
     film = Path(film)
@@ -441,6 +518,199 @@ def manifest_problems(film: Path, lines: list[dict], voice: dict | None, read_sh
             continue
         checked += 1
     return out, {"manifest": str(f), "identity": have, "checked": checked, "lines": len(narr)}
+
+
+# --------------------------------------------------------------------------
+# A human narrator's timing manifest (RH-11): what the engine knows of a real read without its audio
+# --------------------------------------------------------------------------
+
+TIMING_SCHEMA = "document-human-timing/1"
+# The recording hub's clip convention (design section 6.1): a take is placed from 50 ms before its first voiced
+# sample to 120 ms after its last, found at -70 dBFS. Only room tone outside the read is left out; the read itself is
+# never trimmed, sped up or slowed.
+HEAD_S, TAIL_S = 0.05, 0.12
+AUDIO_EXTENSIONS = (".wav", ".flac", ".aif", ".aiff", ".ogg", ".opus", ".mp3", ".m4a", ".aac", ".w64", ".caf", ".wma")
+# Keys a timing manifest may never carry: anything that is, or points at, the audio itself.
+_CUSTODY_KEYS = {"wav", "path", "file", "files", "audio", "samples", "pcm", "data", "b64", "base64", "url", "src"}
+_DRIVE_PATH = re.compile(r"(?i)(?:^|[\s\"'(=])(?:[a-z]:[\\/]|\\\\|/(?:mnt|home|users|tmp)/)")
+_TAKES_DIR = re.compile(r"(?i)void[-_ ]takes")
+_LONG_BLOB = re.compile(r"[A-Za-z0-9+/=]{512,}")
+
+
+def custody_problems(obj, where: str = "") -> list[str]:
+    """Custody (founder ruling 2026-12-04): a human narrator's audio never leaves the laptop. Anything written from a
+    take for the engine (the timing manifest, a fitted screenplay's line) carries durations, extents, word times and
+    hashes only: no key naming a file or audio, no local path (a drive letter, a UNC or home path, the takes folder),
+    no audio file name, no long encoded blob. Returns one line per problem, with where it is."""
+    out: list[str] = []
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            at = f"{where}.{k}" if where else str(k)
+            if str(k).lower() in _CUSTODY_KEYS:
+                out.append(f"{at}: a timing manifest never names audio or a file ({k!r})")
+                continue
+            out += custody_problems(v, at)
+    elif isinstance(obj, (list, tuple)):
+        for i, v in enumerate(obj):
+            out += custody_problems(v, f"{where}[{i}]")
+    elif isinstance(obj, str):
+        s = obj.strip()
+        if _TAKES_DIR.search(s):
+            out.append(f"{where}: names the takes folder ({s[:60]!r})")
+        elif _DRIVE_PATH.search(" " + s):
+            out.append(f"{where}: a local path ({s[:60]!r})")
+        elif s.lower().endswith(AUDIO_EXTENSIONS):
+            out.append(f"{where}: an audio file name ({s[:60]!r})")
+        elif _LONG_BLOB.search(s):
+            out.append(f"{where}: a long encoded blob ({len(s)} characters)")
+    return out
+
+
+def placed_span(rec: dict) -> tuple[float, float]:
+    """A take's placed span in its own seconds: HEAD_S before its first voiced sample to TAIL_S after its last,
+    inside the take."""
+    ext, dur = rec["extent"], float(rec["dur_s"])
+    a = max(0.0, float(ext["start_s"]) - HEAD_S)
+    b = min(dur, float(ext["end_s"]) + TAIL_S)
+    return round(a, 6), round(max(a, b), 6)
+
+
+def placed_seconds(rec: dict) -> float:
+    """How long a human line is heard as placed (placed_span)."""
+    a, b = placed_span(rec)
+    return round(b - a, 6)
+
+
+def timing_path(film: Path, voice: dict | None) -> Path:
+    """Where a human narrator's timing manifest is: the cast voice's ``timing`` (relative to the film), else
+    audio/voice.json."""
+    rel = (voice or {}).get("timing") or MANIFEST.as_posix()
+    p = Path(rel)
+    return p if p.is_absolute() else Path(film) / p
+
+
+_TIMING_CACHE: dict[tuple, dict] = {}
+
+
+def load_timing(film: Path, voice: dict | None) -> dict | None:
+    """The human narrator's timing manifest (None when there is none). Read once per file version."""
+    p = timing_path(film, voice)
+    if not p.exists():
+        return None
+    st = p.stat()
+    key = (str(p.resolve()), st.st_size, st.st_mtime_ns)
+    if key not in _TIMING_CACHE:
+        _TIMING_CACHE[key] = json.loads(p.read_text(encoding="utf-8"))
+    return _TIMING_CACHE[key]
+
+
+def timing_problems(doc: dict | None, lines: list[dict]) -> list[str]:
+    """What a human narrator's timing manifest must hold: its schema, the human identity, one row per narration line
+    for that line's current text (text_sha256), each with the take's sha256, a duration, a voiced extent inside it
+    and word times inside it; and custody (custody_problems)."""
+    if doc is None:
+        return ["no timing manifest: write it from the recording hub's export "
+                "(python -m studio.engine.humanfit timing <export.json> <film dir>)"]
+    out = []
+    if doc.get("schema") != TIMING_SCHEMA:
+        out.append(f"schema {doc.get('schema')!r} is not {TIMING_SCHEMA}")
+    if (doc.get("identity") or {}).get("engine") != "human":
+        out.append(f"identity {doc.get('identity')!r} is not a human read")
+    rows = doc.get("lines") if isinstance(doc.get("lines"), dict) else {}
+    narr = [ln for ln in lines if ln.get("kind") == "narration" and not ln.get("archival_audio")]
+    for ln in narr:
+        rec = rows.get(ln["id"])
+        if not rec:
+            out.append(f"{ln['id']}: no take in the timing manifest")
+            continue
+        if rec.get("text_sha256") != sha256_text(ln.get("text") or ""):
+            out.append(f"{ln['id']}: its text changed since it was read (the take is for another text)")
+            continue
+        if not re.fullmatch(r"[0-9a-f]{64}", str(rec.get("sha256") or "")):
+            out.append(f"{ln['id']}: no take sha256")
+        try:
+            dur, a, b = float(rec["dur_s"]), float(rec["extent"]["start_s"]), float(rec["extent"]["end_s"])
+        except (KeyError, TypeError, ValueError):
+            out.append(f"{ln['id']}: no duration or extent")
+            continue
+        if not (dur > 0 and 0 <= a < b <= dur + 1e-6):
+            out.append(f"{ln['id']}: extent {a}..{b} s is not inside the take's {dur} s")
+        for w in rec.get("words") or []:
+            if not (0 <= float(w.get("start_s", -1)) <= float(w.get("end_s", -1)) <= dur + 1e-6):
+                out.append(f"{ln['id']}: a word time outside the take ({w})")
+                break
+    known = {ln["id"] for ln in narr}
+    extra = sorted(set(rows) - known)
+    if extra:
+        out.append(f"the timing manifest has takes for lines the screenplay does not narrate: {', '.join(extra[:10])}")
+    return out + custody_problems(doc)
+
+
+def human_manifest_problems(film: Path, lines: list[dict], voice: dict | None, read_sha=sha256_path) -> tuple[list[str], dict]:
+    """A57 narrator-takes-voiced for a human narrator: the timing manifest holds every narration line's take for its
+    current text (timing_problems); and a WAV present at a line's ``wav`` must be that take (its sha256), so a
+    synthetic take left in place never plays credited as the founder. With no WAV present (an Actions run, a plan made
+    without the audio) the manifest alone is judged."""
+    doc = load_timing(Path(film), voice)
+    out = timing_problems(doc, lines)
+    rows = (doc or {}).get("lines") or {}
+    checked = 0
+    for ln in lines:
+        if ln.get("kind") != "narration" or ln.get("archival_audio") or ln["id"] not in rows:
+            continue
+        wav = Path(film) / (ln.get("wav") or f"audio/{ln['id']}.wav")
+        if not wav.exists():
+            continue
+        if read_sha(wav) != rows[ln["id"]].get("sha256"):
+            out.append(f"{ln['id']}: {wav.name} is not the founder's take the timing manifest records")
+            continue
+        checked += 1
+    return out, {"timing": str(timing_path(Path(film), voice)), "identity": (doc or {}).get("identity"),
+                 "takes": len(rows), "wavs_checked": checked}
+
+
+def timing_from_export(export: dict, lines: list[dict], *, headers: dict[str, dict] | None = None,
+                       session: dict | None = None) -> dict:
+    """A human narrator's timing manifest from the recording hub's film export (``rh-film-export/1``): per narration
+    line, the approved take's sha256, the text sha256 it was read against, its true length (from the WAV header in
+    ``headers`` {line id: {frames, sample_rate}} when given, else the export's), the voiced extent, the words and
+    their times. Paths are dropped: the manifest is custody-clean (custody_problems) and may leave the laptop."""
+    if export.get("schema") != "rh-film-export/1":
+        raise NarratorError(f"export schema {export.get('schema')!r} is not rh-film-export/1")
+    if (export.get("voice") or {}).get("engine") != "human":
+        raise NarratorError(f"the export's voice {export.get('voice')!r} is not a human read")
+    texts = {ln["id"]: ln for ln in lines if ln.get("kind") == "narration"}
+    rows = {}
+    for r in export.get("lines") or []:
+        lid = r["id"]
+        if lid not in texts:
+            raise NarratorError(f"{lid}: the export has a take for a line the screenplay does not narrate")
+        if r.get("text_sha256") != sha256_text(texts[lid].get("text") or ""):
+            raise NarratorError(f"{lid}: the take was read against another text (text_sha256 differs)")
+        h = (headers or {}).get(lid)
+        sr = int((h or {}).get("sample_rate") or r["extent"].get("sample_rate") or 48000)
+        dur = round(h["frames"] / sr, 6) if h else float(r["dur_s"])
+        ext = r["extent"]
+        rows[lid] = {"text_sha256": r["text_sha256"], "sha256": r["wav_sha256"], "sample_rate": sr,
+                     **({"frames": int(h["frames"])} if h else {}), "dur_s": dur,
+                     "extent": {"start_s": round(float(ext["start_s"]), 6), "end_s": round(float(ext["end_s"]), 6),
+                                "threshold_dbfs": ext.get("threshold_dbfs"), "floor_dbfs": ext.get("floor_dbfs")},
+                     "words": [{"w": str(w["w"]), "start_s": round(float(w["start_s"]), 3),
+                                "end_s": round(float(w["end_s"]), 3)} for w in r.get("words") or []],
+                     "take": r.get("take"), "repaired": bool(r.get("repaired")), "approved": r.get("approved")}
+    missing = sorted(set(texts) - set(rows))
+    doc = {"schema": TIMING_SCHEMA, "identity": {"engine": "human", "voice": (export.get("voice") or {}).get("voice"),
+                                                 "class": "human"},
+           "show": export.get("show"), "episode": export.get("episode"), "freeze": export.get("freeze"),
+           "complete": not missing, "missing": missing,
+           "placement": {"head_s": HEAD_S, "tail_s": TAIL_S,
+                         "rule": "placed from HEAD_S before the first voiced sample to TAIL_S after the last; the read is "
+                                 "never trimmed, sped up or slowed"},
+           **({"session": session} if session else {}), "lines": rows}
+    bad = custody_problems(doc)
+    if bad:
+        raise NarratorError("custody: " + "; ".join(bad[:5]))
+    return doc
 
 
 # --------------------------------------------------------------------------
