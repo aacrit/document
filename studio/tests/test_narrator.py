@@ -225,6 +225,7 @@ def _house(p):
     v = next(v for v in p["cast"]["voices"] if v["id"] == "v-narrator")
     v.pop("engine")
     v.pop("voice")
+    v.pop("credit")         # the house narrator's own credit (a test tone's would fail narrator-disclosed, RH-11)
 
 
 def _no_engine(p):
