@@ -3540,13 +3540,14 @@ def test_issue9_extent_hiss_is_judged_never_resynthesised(monkeypatch):
 
 
 def test_issue9_session_cleanup_follows_the_founder_ruling():
-    """Room tone at or under -72 dBFS after the high-pass: no cleanup;
-    otherwise spectral subtraction. Neural isolation is a journaled per-take
-    rescue; more than 1 line in 10 rescued means the session is re-recorded."""
+    """Spectral subtraction plus the word-bounded pause gate on every human
+    read (founder ruling 2026-12-06, amending 2026-12-04's "no cleanup at or
+    under -72 dBFS": a quiet room levelled 8 to 14 dB is not quiet). Neural
+    isolation is a journaled per-take rescue; more than 1 line in 10 rescued
+    means the session is re-recorded."""
     assert R.CLEAN_AUDIBLE_DBFS == -72.0 and R.CLEAN_RESCUE_MAX_SHARE == 0.10
-    assert R.session_cleanup(-72.0)["cleanup"] == "off" and R.session_cleanup(-80.0)["cleanup"] == "off"
-    assert R.session_cleanup(-71.9)["cleanup"] == "spectral subtraction"
-    assert R.session_cleanup(None)["cleanup"] == "spectral subtraction"
+    for tone in (-80.0, -72.0, -71.9, -60.0, None):
+        assert R.session_cleanup(tone)["cleanup"] == R.HUMAN_CLEANUP
     assert R.session_cleanup(-65.0)["rescue"] == "neural isolation, journaled per take"
     assert not R.session_cleanup(-65.0, lines=20, rescued=2)["rerecord"]               # 1 in 10: kept
     s = R.session_cleanup(-65.0, lines=20, rescued=3)

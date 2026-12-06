@@ -5429,6 +5429,17 @@ CLEAN_HISS_MIN_S = 0.200            # at least this much of it in a take: 82 rea
                                     # 140 ms of such bins; the issue #9 probes 540 ms to 3.7 s
 CLEAN_AUDIBLE_DBFS = -72.0          # the founder's line: at or under this a floor is inaudible (room tone, score, residue)
 CLEAN_RESCUE_MAX_SHARE = 0.10       # a session whose takes need the neural rescue on more than 1 line in 10 is re-recorded
+# Founder ruling 2026-12-06 (The Next Village, the first founder-read release: the room tone measured -76.6 dBFS raw, but
+# levelling lifts a quietly recorded read 8 to 14 dB, so with no cleanup the floor between words sat at -53.6 to -67.8
+# dBFS as levelled, over the -72 line on all 77 takes): a human read is always cleaned by spectral subtraction PLUS
+# the synthetic lines' deterministic pause gate (A19 refined, T1f: CLEAN_PAUSE_GATE_DB with raised-cosine ramps inside
+# each region), acting only in the pauses: outside the speech extent AND outside every word of the read's own word
+# times (the hub's forced alignment), each word guarded HUMAN_WORD_GUARD_BEFORE_S before and HUMAN_WORD_GUARD_AFTER_S
+# after (alignment edges are approximate). Never inside speech, never a boost, never neural. A line that still fails
+# voice-clean goes back to the founder as a pickup; the lint is not overridden.
+HUMAN_WORD_GUARD_BEFORE_S = 0.100
+HUMAN_WORD_GUARD_AFTER_S = 0.150
+HUMAN_CLEANUP = "spectral subtraction + word-bounded pause gate"
 
 
 def _db(p: float) -> float:
@@ -5733,14 +5744,16 @@ def session_cleanup(room_tone_dbfs: float | None, lines: int = 0, rescued: int =
     high-pass; neural isolation is only a journaled per-take rescue, and a
     session that needed it on more than CLEAN_RESCUE_MAX_SHARE of its lines
     is re-recorded. ``rescued`` counts the lines rescued so far."""
-    off = room_tone_dbfs is not None and room_tone_dbfs <= CLEAN_AUDIBLE_DBFS
+    # founder ruling 2026-12-06: always cleaned (HUMAN_CLEANUP); the room tone is kept as the record of the sitting
+    quiet = room_tone_dbfs is not None and room_tone_dbfs <= CLEAN_AUDIBLE_DBFS
     rerecord = lines > 0 and rescued / lines > CLEAN_RESCUE_MAX_SHARE
-    return {"cleanup": "off" if off else "spectral subtraction", "room_tone_dbfs": room_tone_dbfs,
+    return {"cleanup": HUMAN_CLEANUP, "room_tone_dbfs": room_tone_dbfs,
             "room_tone_max_dbfs": CLEAN_AUDIBLE_DBFS, "rescue": "neural isolation, journaled per take",
             "lines": lines, "rescued": rescued, "rescue_max_share": CLEAN_RESCUE_MAX_SHARE, "rerecord": rerecord,
             "why": ("re-record the session: " if rerecord else "") + (
-                f"room tone {room_tone_dbfs:g} dBFS after the high-pass, at or under {CLEAN_AUDIBLE_DBFS:g}: no cleanup"
-                if off else "spectral subtraction (editing); neural re-synthesis only as a journaled rescue")}
+                f"room tone {room_tone_dbfs:g} dBFS after the high-pass, at or under {CLEAN_AUDIBLE_DBFS:g} raw; "
+                if quiet else "") + "spectral subtraction and the word-bounded pause gate (editing, founder ruling "
+                "2026-12-06: judged as levelled); neural re-synthesis only as a journaled rescue"}
 
 
 def human_session(timing: dict | None) -> dict | None:
@@ -5754,28 +5767,60 @@ def human_session(timing: dict | None) -> dict | None:
     return dict(session_cleanup(sess.get("room_tone_dbfs"), len(rows), rescued), session=sess.get("id"))
 
 
+def human_word_guard(k: int, words: list[dict] | None) -> np.ndarray | None:
+    """One bool per 20 ms frame: inside a word of the read (its forced-alignment times, in the take's seconds as
+    placed), widened HUMAN_WORD_GUARD_BEFORE_S before and HUMAN_WORD_GUARD_AFTER_S after. None with no word times."""
+    if not words:
+        return None
+    m = np.zeros(k, bool)
+    for w in words:
+        a = int(math.floor((float(w["start_s"]) - HUMAN_WORD_GUARD_BEFORE_S) / CLEAN_FRAME_S))
+        b = int(math.ceil((float(w["end_s"]) + HUMAN_WORD_GUARD_AFTER_S) / CLEAN_FRAME_S))
+        m[max(0, a): max(0, min(k, b))] = True
+    return m
+
+
 def clean_human(x: np.ndarray, session: dict | None) -> tuple[np.ndarray, dict]:
-    """A19 for a human narrator's take (RH-11; founder ruling 2026-12-04, issue #9): editing, never re-synthesis.
-    The session's cleanup (session_cleanup) is spectral subtraction (spectral_denoise, gentle, floored at
-    CLEAN_MAX_REDUCTION_DB), or none at all when the session's room tone is at or under CLEAN_AUDIBLE_DBFS. No
-    expander and no pause gate: those were tuned to a vocoder's residue, and a real room's tone between words is
-    the join material the read is placed on. The report holds the floor before and after on the same frames, the
-    hiss inside the speech extent (extent_hiss) and the session's ruling, for voice-clean's human form."""
+    """A19 for a human narrator's take (RH-11; founder rulings 2026-12-04, issue #9, and 2026-12-06): editing, never
+    re-synthesis. Spectral subtraction (spectral_denoise, gentle, floored at CLEAN_MAX_REDUCTION_DB), then the
+    synthetic lines' pause gate (pause_gate: CLEAN_PAUSE_GATE_DB, raised-cosine ramps inside each region) on the
+    pauses only: live frames outside the speech extent (speech_extent) and outside every word of the read
+    (``session["words"]``, its word times in the take's seconds as placed, guarded by human_word_guard). With no word
+    times the gate does not run (it is never let near a word it cannot see). No expander. The report holds the floor
+    before and after on the same frames, the gate's regions and any near-speech frame it touched (none by
+    construction), the hiss inside the speech extent (extent_hiss) and the session's ruling, for voice-clean's human
+    form."""
     sess = session or session_cleanup(None)
     before = voice_floor(x)
-    rep_ = {"human": True, "session": sess, "before": {k: v for k, v in before.items() if not k.startswith("_")}}
+    rep_ = {"human": True, "session": {k: v for k, v in sess.items() if k != "words"},
+            "before": {k: v for k, v in before.items() if not k.startswith("_")}}
     if before["snr_db"] is None:
         rep_.update(cleaned=False, why=("too short to measure" if before["frames"] < 4 else
                                         "no frame stands 20 dB over the quietest: no pause to learn the noise from"))
         return x, rep_
-    if sess.get("cleanup") == "off":
-        y, den, path = x, None, "none (the session's room tone is at or under the line)"
-    else:
-        y, den = spectral_denoise(x)
-        path = "spectral subtraction"
+    y, den = spectral_denoise(x)
+    path = "spectral subtraction"
+    k = before["frames"]
+    guard = human_word_guard(k, sess.get("words"))
+    gate = None
+    if guard is not None:
+        e = speech_extent(x, before)
+        live = _live_frames(k, live_span(x))
+        pauses = live & ~e["frames"][:k] & ~guard
+        regions = pause_regions(pauses)
+        if regions:
+            y, gate = pause_gate(y, regions)
+            gated = np.zeros(k, bool)
+            for a, b in regions:
+                gated[a:b] = True
+            gate["gated_near_speech_frames"] = int(np.sum(gated & (e["near"][:k] | guard)))
+            path = HUMAN_CLEANUP
+        else:
+            gate = {"regions": 0, "gated_s": 0.0}
     after = voice_floor(y, before["_gaps"], before["_speech"], ref=x)
-    rep_.update(cleaned=True, path=path, denoise=den, **extent_hiss(x, y, before),
-                after={k: v for k, v in after.items() if not k.startswith("_")},
+    rep_.update(cleaned=True, path=path, denoise=den, gate=gate, words=None if guard is None else len(sess.get("words") or []),
+                **extent_hiss(x, y, before),
+                after={k_: v for k_, v in after.items() if not k_.startswith("_")},
                 floor_drop_db=round(before["floor_dbfs"] - after["floor_dbfs"], 2),
                 speech_change_db=round(after["speech_dbfs"] - before["speech_dbfs"], 3))
     return y, rep_
@@ -6833,7 +6878,14 @@ def human_take(plan: dict, ln: dict) -> tuple[dict, tuple[float, float]] | None:
     if timing is None or ln.get("kind") != "narration" or ln.get("archival_audio"):
         return None
     rec = (timing.get("lines") or {}).get(ln["id"])
-    return None if rec is None else (plan.get("human_session") or session_cleanup(None), NR.placed_span(rec))
+    if rec is None:
+        return None
+    span = NR.placed_span(rec)
+    # founder ruling 2026-12-06: the read's own word times bound the pause gate (clean_human); shifted to the take as
+    # placed. They are part of the take's cache key, so a new alignment is cleaned and judged again.
+    words = [{"start_s": round(float(w["start_s"]) - span[0], 4), "end_s": round(float(w["end_s"]) - span[0], 4)}
+             for w in (rec.get("words") or [])]
+    return dict(plan.get("human_session") or session_cleanup(None), words=words), span
 
 
 def read_line_audio(wav: Path, hum: tuple | None) -> np.ndarray:
