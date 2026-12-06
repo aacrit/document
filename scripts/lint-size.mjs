@@ -1,9 +1,12 @@
 #!/usr/bin/env node
 // Fails on any tracked file over 5 MB, and on generated/committed paths that
-// should never be in git (rule 8 in the root Agentique CLAUDE.md).
+// should never be in git (rule 8 in the root Agentique CLAUDE.md). Custody
+// (RH-11, founder ruling 2026-12-04): no audio file of any kind is tracked, and
+// no tracked text names the founder's takes folder; a human read reaches the
+// repo only as timing (durations, extents, word times, hashes).
 
 import { execFileSync } from "node:child_process";
-import { statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -16,7 +19,34 @@ const FORBIDDEN_PATTERNS = [
   /\.tsbuildinfo$/,
   /(^|\/)cloudflare-env\.d\.ts$/,
   /\.(png|jpe?g|gif|webp|mp4|mov|mp3|wav|zip|sqlite3?|db)$/i,
+  // every other audio container: a take never enters git, whatever it is wrapped in
+  /\.(flac|aiff?|ogg|oga|opus|m4a|aac|wma|w64|caf|rf64|bwf)$/i,
 ];
+
+// A path into the takes folder (on the system drive, or a home or UNC path to it): local to the laptop, never
+// committed. This file names the folder only inside the pattern, where no separator precedes it.
+const TAKES_PATH = /(?:[A-Za-z]:|~|\\\\[^\s\\/]+)?[\\/]+void[-_ ]takes(?:[\\/]|$)/im;
+// Files read for the custody scan: text only (a font or an icon is not read).
+const TEXT_FILE = /\.(?:py|mjs|cjs|js|ts|json|jsonl|ya?ml|md|txt|html|css|toml|ini|cfg|sh|cmd|ps1|vtt|csv)$/i;
+
+export function checkCustody(files, readFn = (f) => readFileSync(f, "utf8")) {
+  const violations = [];
+  for (const file of files) {
+    if (!file || !TEXT_FILE.test(file)) continue;
+    let text;
+    try {
+      text = readFn(file);
+    } catch {
+      continue;
+    }
+    const m = TAKES_PATH.exec(text);
+    if (m) {
+      const line = text.slice(0, m.index).split("\n").length;
+      violations.push(`${file}:${line}: names the takes folder (${m[0].trim()}); a human read is committed as timing only`);
+    }
+  }
+  return violations;
+}
 
 export function checkFiles(files, statFn = statSync) {
   const violations = [];
@@ -47,7 +77,10 @@ function listTrackedFiles(repoRoot) {
 function main() {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const files = listTrackedFiles(repoRoot).map((f) => f.replace(/\\/g, "/"));
-  const violations = checkFiles(files, (f) => statSync(path.join(repoRoot, f)));
+  const violations = [
+    ...checkFiles(files, (f) => statSync(path.join(repoRoot, f))),
+    ...checkCustody(files, (f) => readFileSync(path.join(repoRoot, f), "utf8")),
+  ];
 
   if (violations.length > 0) {
     console.error("lint-size: violations found\n" + violations.map((v) => `  - ${v}`).join("\n"));
@@ -56,4 +89,4 @@ function main() {
   console.log(`lint-size: ${files.length} tracked files OK`);
 }
 
-main();
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();

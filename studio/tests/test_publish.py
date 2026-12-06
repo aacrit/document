@@ -314,7 +314,8 @@ def test_the_narration_and_the_narrators_credit_are_recorded_for_the_site(tmp_pa
                                                          "credit": "Narrated by a computer voice"}}
     doc = R.sources_doc(plan, Journal(film="narr"), {})
     assert doc["narration"] == [{"id": "N1", "start_s": 0.5, "text": "In the summer of 1947."}]   # an empty line is not a word spoken
-    assert doc["narrator"] == {"credit": "Narrated by a computer voice", "engine": "orpheus", "voice": "tara"}
+    assert doc["narrator"] == {"credit": "Narrated by a computer voice", "engine": "orpheus", "voice": "tara",
+                               "class": "computer"}
     no_narr = R.sources_doc(_plan(tmp_path, lines[1:2]), Journal(film="none"), {})
     assert no_narr["narration"] == [] and no_narr["narrator"] is None                            # no narration: no narrator credited
 

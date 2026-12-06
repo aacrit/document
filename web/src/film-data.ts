@@ -206,10 +206,12 @@ export interface FilmSources {
   balance: BalanceConfig | null;
   /** The film's stated imagery rule, in plain sentences, when sources.json carries one. */
   imagery: string[];
-  /** A56: the narrator's computer voice ({engine, voice}), when sources.json records it. */
+  /** A56: the narrator's voice ({engine, voice}), when sources.json records it. */
   narratorVoice: {
     engine: string | null;
     voice: string | null;
+    /** Three-state disclosure (RH-11): a real read, a consented clone or a computer voice. */
+    class?: NarratorClass;
     pitch_shift_st: number | null;
     /** A57: the model and its licence ("Kokoro-82M (hexgrad)", "Apache-2.0"), when sources.json records them. */
     model?: string | null;
@@ -574,6 +576,7 @@ export function parseSources(json: unknown): FilmSources {
         ? {
             engine: str(json.narrator.engine),
             voice: str(json.narrator.voice),
+            class: narratorClassOf(str(json.narrator.class), str(json.narrator.engine), str(json.narrator.credit)),
             pitch_shift_st: num(json.narrator.pitch_shift_st),
             model: str(json.narrator.model),
             licence: str(json.narrator.licence),
@@ -1006,7 +1009,11 @@ export function filmNotes(
 ): FilmNotes {
   const voices: string[] = [];
   const nv = data.narratorVoice;
-  if (nv) {
+  if (nv && nv.class === "human") {
+    voices.push(HUMAN_NOTE);
+  } else if (nv && nv.class === "clone") {
+    voices.push(CLONE_NOTE);
+  } else if (nv) {
     const shift = nv.pitch_shift_st;
     const who = narratorVoiceText(nv);
     const pitched = shift ? `, pitched ${shift > 0 ? "+" : ""}${shift} semitones` : "";
@@ -1463,13 +1470,45 @@ export function aiSentence(shots: Shot[]): string {
   return `${count} ${n === 1 ? "shot" : "shots"} in this film ${n === 1 ? "is" : "are"} AI-generated, each marked AI-GENERATED.`;
 }
 
+/** Who reads the narration (three-state disclosure, founder ruling 2026-12-04; studio/engine/narrator.py VOICE_CLASSES). */
+export type NarratorClass = "human" | "clone" | "computer";
+
+/** The narration's note on the Sources page by class (studio/engine/description.py HUMAN_NOTE, CLONE_NOTE). */
+export const HUMAN_NOTE = "Narration: read by void's founder.";
+export const CLONE_NOTE = "Narration: Void's voice, a computer voice cloned from its founder's own, with consent.";
+const CLONE_WHO = "Void's voice, a computer voice cloned from its founder's own, with consent";
+
+/**
+ * The narrator's class: sources.json's narrator.class when it states one, else read from the engine or the credit
+ * (a record from before the class: "Narrated by void's founder" is a real read, a credit naming a clone is one,
+ * "Narrated by a computer voice" is a computer voice). null when nothing says.
+ */
+export function narratorClassOf(cls: string | null, engine: string | null = null, credit: string | null = null): NarratorClass | undefined {
+  if (cls === "human" || cls === "clone" || cls === "computer") return cls;
+  if (engine === "human" || (credit ?? "").startsWith("Narrated by void's founder")) return "human";
+  if (/\bcloned?\b/i.test(credit ?? "") && /computer voice/i.test(credit ?? "")) return "clone";
+  if ((credit ?? "").startsWith("Narrated by a computer voice") || engine) return "computer";
+  return undefined;
+}
+
 /** How the narration and the readings are voiced, from their credits in sources.json. */
 export function voiceSentence(readings: Reading[], narrator: string | null = null): string | null {
-  const computerNarrator = narrator !== null && narrator.startsWith("Narrated by a computer voice");
-  if (readings.length === 0) return computerNarrator ? "The narrator is a computer voice." : null;
+  const cls = narrator === null ? undefined : narratorClassOf(null, null, narrator);
+  const computerNarrator = cls === "computer";
   const computer = readings.filter((r) => r.credit.startsWith("Read by a computer voice")).length;
   const own = readings.length - computer;
   const except = own ? `, except ${own === 1 ? "one original recording" : `${own} original recordings`}` : "";
+  // A real read never says the narrator is a computer voice, and still says the readings are (RH-11).
+  if (cls === "human") {
+    if (readings.length === 0) return "The narrator is void's founder.";
+    if (computer === 0) return `The narrator is void's founder; the readings are ${own === 1 ? "an original recording" : "original recordings"}.`;
+    return `The narrator is void's founder; the readings are computer voices${except}; no recording is imitated.`;
+  }
+  if (cls === "clone") {
+    if (readings.length === 0) return `The narrator is ${CLONE_WHO}.`;
+    return `The narrator is ${CLONE_WHO}; the readings are computer voices${except}; no recording is imitated.`;
+  }
+  if (readings.length === 0) return computerNarrator ? "The narrator is a computer voice." : null;
   if (computerNarrator) return `The narrator and the readings are computer voices${except}; no recording is imitated.`;
   if (own === 0) return "Voices are read by a computer; no recording is imitated.";
   return `Voices are read by a computer${except}; no recording is imitated.`;
