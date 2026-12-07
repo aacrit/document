@@ -6772,6 +6772,10 @@ SOUND_LINTS: dict[str, dict] = {
     "loudness": {"class": "needs full mix", "why": "8.5, the levelled master"},
     "loudnorm-linear": {"class": "needs full mix", "why": "8.5, the levelled master"},
     "limiter-peak-only": {"class": "needs full mix", "why": "8.5, the levelled master's limiter"},
+    "stereo-correlation": {"class": "needs full mix", "why": "A58, the stereo programme as placed and ducked"},
+    "mono-fold": {"class": "needs full mix", "why": "A58, the stereo programme's parts and the score's sections as placed"},
+    "dialogue-centre": {"class": "needs full mix", "why": "A58, the programme's balance over the speech as placed"},
+    "score-stereo": {"class": "needs full mix", "why": "A58 (a warning), how each placed cue was read: stereo or centred"},
 }
 
 TAKE_LINT_MODES = ("run", "off")
