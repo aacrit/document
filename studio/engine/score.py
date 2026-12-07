@@ -1236,6 +1236,24 @@ def take_provenance(take: dict) -> list[dict]:
                                          "its sha256"}}]
     ir = man.get("room_ir")
     problems = []
+    perf = man.get("performance")
+    if isinstance(perf, dict) and str(perf.get("model") or "").startswith("hall-") and not isinstance(ir, dict):
+        # A58 (2): a take performed by studio/engine/hall.py names its room as the model built it. An FDN tail is a
+        # modelled room, with no recording to license; a hall IR tail is held to the room IR's own rule, pinned.
+        tail = perf.get("tail") or {}
+        room = perf.get("room") or {}
+        if tail.get("kind") == "ir":
+            ir = {"source": tail.get("source"), "url": tail.get("url"), "licence": tail.get("licence")}
+            if not _SHA.fullmatch(str(tail.get("sha256") or "")):
+                problems.append("the hall IR names no sha256 pin")
+        elif tail.get("kind") == "fdn":
+            out.append({"rule": "room-ir-licence", "ok": True, "unit": "room_ir", "evidence": {
+                "source": f"modelled: {perf.get('model')}, {room.get('name')} ({room.get('what')}), FDN tail",
+                "licence": None, "url": None, "problems": [], "fix": None,
+                "why": "A58 (2): the room is modelled (image sources and a feedback delay network), not a recording"}})
+            return out
+        else:
+            problems.append(f"the performance's tail kind {tail.get('kind')!r} is neither fdn nor ir")
     if not isinstance(ir, dict):
         problems.append("the manifest names no room_ir")
         ir = {}

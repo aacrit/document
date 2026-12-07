@@ -315,6 +315,24 @@ def test_a_performance_is_mono_compatible_clean_and_never_loops_its_room_tone():
     assert not H.check(ST.fold(take))["ok"]                                  # a mono score is not a stereo performance
 
 
+def test_a_hall_performed_takes_room_is_the_model_or_a_pinned_ir(tmp_path):
+    """room-ir-licence (A29 take) on a take performed by the hall: an FDN tail is a modelled room (nothing to license);
+    an IR tail is held to the room IR's rule (an open licence, its source and url) and must carry its sha256 pin."""
+    from studio.engine import score as SC
+    import test_score_take as T
+    good = T._abs(T._manifest(tmp_path), tmp_path)
+    _, rec = H.perform({"cellos": _noise(1.0, 60)}, {"layout": "solo"})
+    man = {"room_tone": good["room_tone"], "performance": rec}
+    ir = {c["rule"]: c for c in SC.take_provenance(T._take(manifest=man))}["room-ir-licence"]
+    assert ir["ok"] and "modelled" in ir["evidence"]["source"]
+    pinned = dict(rec, tail={"kind": "ir", "sha256": "a" * 64, "licence": "CC BY 4.0", "source": "a hall",
+                             "url": "https://example.org/ir.wav"})
+    assert {c["rule"]: c for c in SC.take_provenance(T._take(manifest=dict(man, performance=pinned)))}["room-ir-licence"]["ok"]
+    for bad in ({"licence": "All rights reserved"}, {"sha256": "nope"}, {"url": ""}):
+        perf = dict(pinned, tail=dict(pinned["tail"], **bad))
+        assert not {c["rule"]: c for c in SC.take_provenance(T._take(manifest=dict(man, performance=perf)))}["room-ir-licence"]["ok"]
+
+
 def test_the_mastering_bus_is_linked_and_changes_no_width():
     st = ST.from_ms(_noise(2.0, 25), 0.5 * _noise(2.0, 26))
     out = H.master(st, -6.0)
