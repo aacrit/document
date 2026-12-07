@@ -98,6 +98,9 @@ See `CHARTER.md` for its surfaces and kill dates, and `contract.yaml` for what
   (`placeholder-media`); `--draft`, `--shots` and sheets warn and record it, and release refuses any draft master.
 - `python -m studio.engine.render <film dir> --shots <id>..<id> [--out <dir>]`: a check render of that span (whole film planned and linted, the full mix cut to it) to `<out>/master.shots-<a>-<b>.mp4`.
   Not read-only: it writes the same film-folder caches a full render does (bounds, spans, the A46 levels record).
+- Sound is stereo (GRAMMAR A58): every bus is its mono mid plus a side, the master AAC stereo; `--mono` renders mono as
+  before. `python -m studio.engine.hall perform --stems <dir> --seating <json> --out <take.wav>` performs a score's dry
+  per-player stems in a modelled room on an ORTF pair; `python -m studio.engine.hall check <wav>` runs the stereo lints on it.
 - `python -m studio.engine.score <film dir> [--wavs <dir>]`: the house score standard (GRAMMAR A29) checked offline on the
   film's cue WAVs as its screenplay places them, with no mix rendered; `--wavs` swaps in a re-scored set of cues.
 - `python -m studio.engine.levels --check <film dir> [--json <file>]`: GRAMMAR A46's automatic black floor read-only on a

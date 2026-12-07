@@ -1378,18 +1378,25 @@ def room_loop(room: np.ndarray, n: int, xfade: int) -> np.ndarray:
 
 
 def title_track(master: np.ndarray, title_n: int, end_n: int, *, tail: np.ndarray | None = None,
-                rate: int = AUDIO_RATE) -> tuple[np.ndarray, dict]:
+                rate: int = AUDIO_RATE, side: np.ndarray | None = None,
+                tail_side: np.ndarray | None = None) -> tuple[np.ndarray, dict]:
     """The title's sound from its first frame to ``end_n`` samples on (the cut out of the lockup card, or the title's
     own last frame): the master's own track under the title (``title_n`` samples); then the declared tail's samples
     from that point on, spliced with a SPLICE_S crossfade (the tail is the same mix, continued), or, with no tail, the
     master's own room continued: its last ROOM_S looped (room_loop) from the master's last sample, when that stretch is
-    room; at the end an END_FADE_S fade into the cut. Returns (the samples, what was done)."""
+    room; at the end an END_FADE_S fade into the cut. Returns (the samples, what was done).
+
+    A58 (stereo): ``side`` (and ``tail_side``) are the master's (and the tail's) side, (L - R) / 2, when stereo. Every
+    choice (the splice, the room's span, the loop) is made on the mid as before, and the same linear operations are
+    replayed on the side, returned as ``how["_side"]`` (the caller pops it; it is never journaled)."""
     master = np.asarray(master, np.float32)
+    ops: list = []
     out = np.zeros(max(0, end_n), np.float32)
     k = min(len(master), end_n if tail is None else title_n, end_n)
     m = int(round(SPLICE_S * rate)) if tail is not None else 0
     kk = min(len(master), end_n, k + m)              # the master's samples the splice fades out over, past k
     out[:kk] = master[:kk]
+    ops.append(("copy", kk))
     how = {"master_s": round(k / rate, 4), "tail_s": 0.0, "room_s": 0.0, "from": None}
     filled = k
     if tail is not None and end_n > k:
@@ -1401,6 +1408,7 @@ def title_track(master: np.ndarray, title_n: int, end_n: int, *, tail: np.ndarra
             u = ((np.arange(w) + 0.5) / max(w, 1)).astype(np.float32)
             out[a: a + w] = out[a: a + w] * (1 - u) + tail[a: a + w] * u     # the master hands over to the same mix
             out[a + w: b] = tail[a + w: b]
+            ops.append(("splice", a, w, b))
             filled = b
             how.update({"tail_s": round((b - k) / rate, 4), "from": "tail"})
     if filled < end_n:
@@ -1417,6 +1425,7 @@ def title_track(master: np.ndarray, title_n: int, end_n: int, *, tail: np.ndarra
                 u = ((np.arange(xf) + 0.5) / xf).astype(np.float32)
                 out[a:filled] = out[a:filled] * np.cos(0.5 * np.pi * u) + loop[:xf] * np.sin(0.5 * np.pi * u)
             out[filled:end_n] = loop[xf: xf + end_n - filled]
+            ops.append(("room", ra, rb, filled, xf))
             how.update({"room_s": round((end_n - filled) / rate, 4), "from": how["from"] or "room"})
             filled = end_n
         else:
@@ -1424,7 +1433,40 @@ def title_track(master: np.ndarray, title_n: int, end_n: int, *, tail: np.ndarra
     f = min(int(round(END_FADE_S * rate)), filled)
     if f > 0:
         out[filled - f: filled] *= np.linspace(1.0, 0.0, f, dtype=np.float32)
+    ops.append(("end", filled, f))
+    if side is not None:
+        how["_side"] = replay_track(ops, np.asarray(side, np.float32),
+                                    None if tail_side is None else np.asarray(tail_side, np.float32), end_n, rate)
     return out, how
+
+
+def replay_track(ops: list, x: np.ndarray, tail: np.ndarray | None, end_n: int, rate: int = AUDIO_RATE) -> np.ndarray:
+    """title_track's linear operations, as it chose them on the mid, replayed on a side signal (A58)."""
+    out = np.zeros(max(0, end_n), np.float32)
+    for op in ops:
+        if op[0] == "copy":
+            kk = min(op[1], len(x))
+            out[:kk] = x[:kk]
+        elif op[0] == "splice":
+            _, a, w, b = op
+            t = np.zeros(b, np.float32) if tail is None else np.pad(tail[:b], (0, max(0, b - len(tail))))
+            u = ((np.arange(w) + 0.5) / max(w, 1)).astype(np.float32)
+            out[a: a + w] = out[a: a + w] * (1 - u) + t[a: a + w] * u
+            out[a + w: b] = t[a + w: b]
+        elif op[0] == "room":
+            _, ra, rb, filled, xf = op
+            room = np.pad(x, (0, max(0, rb - len(x))))[ra:rb]
+            loop = room_loop(room, end_n - filled + xf, int(round(ROOM_XFADE_S * rate)))
+            a = filled - xf
+            if xf:
+                u = ((np.arange(xf) + 0.5) / xf).astype(np.float32)
+                out[a:filled] = out[a:filled] * np.cos(0.5 * np.pi * u) + loop[:xf] * np.sin(0.5 * np.pi * u)
+            out[filled:end_n] = loop[xf: xf + end_n - filled]
+        elif op[0] == "end":
+            _, filled, f = op
+            if f > 0:
+                out[filled - f: filled] *= np.linspace(1.0, 0.0, f, dtype=np.float32)
+    return out
 
 
 def stream_starts(ffprobe: str, path: str) -> dict:
@@ -1445,25 +1487,39 @@ def stream_starts(ffprobe: str, path: str) -> dict:
     return out
 
 
-def read_audio(ffmpeg: str, path: str, start_s: float = 0.0, dur_s: float | None = None) -> np.ndarray:
-    """A file's first audio stream from ``start_s``, mono 48 kHz float (as the mix reads a clip's own sound)."""
+def read_audio(ffmpeg: str, path: str, start_s: float = 0.0, dur_s: float | None = None, *,
+               channels: int = 1) -> np.ndarray:
+    """A file's first audio stream from ``start_s``, mono 48 kHz float (as the mix reads a clip's own sound); with
+    ``channels=2`` an (n, 2) array (a mono stream comes back on both channels)."""
     cmd = [ffmpeg, "-v", "error"] + (["-ss", f"{start_s:.4f}"] if start_s > 0 else []) + ["-i", str(path)]
-    cmd += ["-map", "0:a:0", "-vn", "-ac", "1", "-ar", str(AUDIO_RATE)]
+    cmd += ["-map", "0:a:0", "-vn", "-ac", str(channels), "-ar", str(AUDIO_RATE)]
     if dur_s is not None:
         cmd += ["-t", f"{max(0.0, dur_s):.4f}"]
     r = subprocess.run(cmd + ["-f", "f32le", "-"], capture_output=True, timeout=300, stdin=subprocess.DEVNULL)
     if r.returncode:
         raise ValueError(f"the audio of {path} could not be read: {r.stderr.decode(errors='replace')[-300:]}")
-    return np.frombuffer(r.stdout, dtype=np.float32).copy()
+    x = np.frombuffer(r.stdout, dtype=np.float32).copy()
+    return x if channels == 1 else x[: len(x) // channels * channels].reshape(-1, channels)
 
 
-def master_audio(ffmpeg: str, ffprobe: str, path: str) -> tuple[np.ndarray, float]:
-    """(the master's own track, aligned so sample 0 is its first frame; the audio stream's start less the video's)."""
+def audio_channels(ffprobe: str, path: str) -> int:
+    """The channels of a file's first audio stream (0 when it has none or it cannot be read)."""
+    r = subprocess.run([ffprobe, "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=channels",
+                        "-of", "csv=p=0", str(path)], capture_output=True, text=True, timeout=60)
+    try:
+        return int((r.stdout or "0").strip().split(",")[0] or 0)
+    except ValueError:
+        return 0
+
+
+def master_audio(ffmpeg: str, ffprobe: str, path: str, *, channels: int = 1) -> tuple[np.ndarray, float]:
+    """(the master's own track, aligned so sample 0 is its first frame; the audio stream's start less the video's).
+    ``channels=2``: an (n, 2) array."""
     st = stream_starts(ffprobe, path)
     off = st.get("audio", 0.0) - st.get("video", 0.0)
-    x = read_audio(ffmpeg, path)
+    x = read_audio(ffmpeg, path, channels=channels)
     if off > 0:
-        x = np.concatenate([np.zeros(int(round(off * AUDIO_RATE)), np.float32), x])
+        x = np.concatenate([np.zeros((int(round(off * AUDIO_RATE)),) + x.shape[1:], np.float32), x])
     elif off < 0:
         x = x[int(round(-off * AUDIO_RATE)):]
     return x, off
