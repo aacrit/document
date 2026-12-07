@@ -92,6 +92,7 @@ from studio.engine import motion as M
 from studio.engine import overlays as OV
 from studio.engine import policy as POL
 from studio.engine import score as SC
+from studio.engine import stereo as ST
 from studio.engine import titles as TS
 from studio.engine import tour as T
 from studio.engine import moves as MV
@@ -104,6 +105,7 @@ from studio.engine.journal import Journal, sha256_file
 ENGINE_VERSION = "0.1.0"
 FPS = 24                            # the house rate; a film masters at plan["fps"] (A44: 24 or 30000/1001)
 AUDIO_RATE = 48000
+MASTER_AUDIO_KBPS = 256             # A58: the master's AAC, stereo (two channels, 128 kbit/s each)
 RESOLUTIONS = {1080: (1920, 1080), 720: (1280, 720)}
 DEFAULT_WORKERS, MAX_WORKERS = 8, 12
 MIN_FREE_GB = 10.0
@@ -7059,20 +7061,34 @@ def take_lints(journal: Journal, plan: dict, film: Path, *, draft: bool = False,
             "refusal": refusing[0] if refusing else None, "refused_lines": named}
 
 
-def title_tracks(plan: dict) -> tuple[list[dict], list[np.ndarray]]:
+def title_tracks(plan: dict, *, sides: list | None = None) -> tuple[list[dict], list[np.ndarray]]:
     """A40 standalone audio (founder ruling 2026-10-26): each series title's own sound as the mix places it, before its
     level: the master's own track from the title's first frame, continued under the lockup card that ends its part by
     its ``audio_tail`` or by its own room (titles.title_track), and ending at the cut into the film. A title master at
     another rate than the film's has its picture conformed by frame drop or repeat with no speed change (A44), so its
     sound is played as recorded, at its own speed and pitch, with no resample: picture and sound keep one clock, and
-    title-audio-sync bounds the offset the conform's frame choice leaves. Returns (records, their samples)."""
+    title-audio-sync bounds the offset the conform's frame choice leaves. Returns (records, their samples).
+
+    A58: ``sides``, when a list, receives each title's side (its own stereo mix's (L - R) * G, the law of its mid's
+    ffmpeg downmix (L + R) * G, so its L and R come back at unity; None when the master's
+    sound is mono), cut and continued exactly as its mid (titles.title_track's replay)."""
     recs, ys = [], []
     for t in plan.get("title_audio") or []:
         x, _ = TS.master_audio(ffmpeg(), ffprobe(), t["file"])
         tail = TS.read_audio(ffmpeg(), t["tail"]) if t.get("tail") else None
         title_n = int(round((t["title_end_s"] - t["at_s"]) * AUDIO_RATE))
         end_n = int(round((t["end_s"] - t["at_s"]) * AUDIO_RATE))
-        y, how = TS.title_track(x, title_n, end_n, tail=tail)
+        side = tail_side = None
+        if sides is not None and TS.audio_channels(ffprobe(), t["file"]) == 2:
+            x2, _ = TS.master_audio(ffmpeg(), ffprobe(), t["file"], channels=2)
+            if ST.source_kind(x2) == "stereo":
+                side = (x2[:, 0] - x2[:, 1]) * np.float32(ST.G)     # the law of ffmpeg's -ac 1 mid, (L + R) * G
+                if t.get("tail"):
+                    t2 = TS.read_audio(ffmpeg(), t["tail"], channels=2)
+                    tail_side = (t2[:, 0] - t2[:, 1]) * np.float32(ST.G)
+        y, how = TS.title_track(x, title_n, end_n, tail=tail, side=side, tail_side=tail_side)
+        if sides is not None:
+            sides.append(how.pop("_side", None))
         recs.append({"shot": t["shot"], "at_s": t["at_s"], "end_s": t["end_s"], "dur_s": round(len(y) / AUDIO_RATE, 4),
                      "gain_db": float(t.get("gain_db") or 0.0), "gain_declared": bool(t.get("gain_declared")),
                      "silent": bool(t.get("silent")), "lockup_card": t.get("lockup_card"), "tail": t.get("tail"),
@@ -7218,7 +7234,10 @@ def title_audio_rendered(journal: Journal, plan: dict, master: Path, *, span: di
             a, b = max(0.0, a - off), min(dur, b - off)
             if b - a < 0.5:                     # not in this span, or too little of it to measure
                 continue
-            x = TS.read_audio(ffmpeg(), str(master), start_s=a, dur_s=b - a)
+            ch = 2 if TS.audio_channels(ffprobe(), str(master)) == 2 else 1
+            x = TS.read_audio(ffmpeg(), str(master), start_s=a, dur_s=b - a, channels=ch)
+            if ch == 2:                         # A58: a stereo master by its channels' summed power (a centred title
+                x = np.sqrt(np.sum(np.asarray(x, np.float64) ** 2, axis=1)).astype(np.float32)   # reads as its mono self)
             if what == "lockup":
                 k = int(round(TS.ROOM_BLOCK_S * AUDIO_RATE))
                 m = len(x) // k
@@ -7242,7 +7261,7 @@ def title_audio_rendered(journal: Journal, plan: dict, master: Path, *, span: di
 
 def build_mix(plan: dict, film: Path, journal: Journal, *, draft: bool = False,
               work: Path | None = None, stems: dict | None = None,
-              bus_capture: dict | None = None) -> tuple[np.ndarray, dict]:
+              bus_capture: dict | None = None, sides: dict | None = None) -> tuple[np.ndarray, dict]:
     """The programme mix, in two passes (A15 refined, E14). Pass 1 levels,
     cleans and peak-controls every line at A15's fixed voice ceiling and
     mixes. If the master's true-peak limiter would then do more than catch
@@ -7272,10 +7291,23 @@ def build_mix(plan: dict, film: Path, journal: Journal, *, draft: bool = False,
     for sample, to the returned mix), ``music_preduck``, the ``duck`` curve
     and ``lines``: every voice placement of the final pass (_placed_lines),
     which sum to ``voice``. It changes no return value and nothing when it is
-    None."""
+    None.
+
+    A58 (stereo): ``sides``, when given, receives the side of every bus
+    (stereo.py: L = (mid + side) G, R = (mid - side) G), built alongside the
+    mid by the same placements, gains, shaping, fades and duck: ``music``
+    (pre-duck), ``music_ducked``, ``amb``, ``clips`` (a clip's own sound),
+    ``title`` and their sum ``side``; and, for the stems, ``clips_mid`` and
+    ``title_mid`` (the clips bus split into a clip's own sound and the series
+    titles). The voice is centred (no side). The returned mix, the mid, is
+    unchanged by it, sample for sample; ``sides["cues"]`` records how each
+    cue and clip was read (stereo, mono centred, decorrelated)."""
     std = plan.get("score_standard") or dict(SC.STANDARD)
     n = int(round(plan["frames"] / fps_of(plan) * AUDIO_RATE))
     voice, music, amb, clips = (np.zeros(n, np.float32) for _ in range(4))
+    stereo = sides is not None
+    s_music, s_amb, s_clips, s_title = ((np.zeros(n, np.float32) for _ in range(4)) if stereo else (None,) * 4)
+    how_read: list[dict] = []
     placed = {"lines": [], "cues": [], "clips": [], "missing": []}
     missing_voice, bad_takes, unclean = [], [], []
     narr: dict[str, dict] = {}                   # narration line id -> its voice profile, for narrator-consistency
@@ -7292,7 +7324,7 @@ def build_mix(plan: dict, film: Path, journal: Journal, *, draft: bool = False,
     pre = dict(pt.get("lines") or {}) if planned else {}
     all_pre = True
     # A36 (R12): every archival segment's edges, planned together (a gap between two of one reel may be joined)
-    segs = archival_segments(plan, film)
+    segs = archival_segments(plan, film, stereo=stereo)
     plan_edges(segs, plan, film)
     by_seg = {g["id"]: g for g in segs}
     arch: list = []                              # the archival stem as placed: (start sample, sound, gain dB, segment)
@@ -7389,7 +7421,13 @@ def build_mix(plan: dict, film: Path, journal: Journal, *, draft: bool = False,
             placed["missing"].append(c["id"])
             continue
         target = music if c.get("kind") == "music" else amb
-        x = _read_wav(wav)
+        if stereo:
+            # A58: the same read (the channels averaged, _read_wav exactly) and its side; a mono score is centred
+            x, xs, src_kind = ST.read_ms(wav)
+            s_target = s_music if c.get("kind") == "music" else s_amb
+        else:
+            x = _read_wav(wav)
+            xs = s_target = src_kind = None
         level = None
         role = SC.cue_role(c)
         shaping = None
@@ -7403,6 +7441,11 @@ def build_mix(plan: dict, film: Path, journal: Journal, *, draft: bool = False,
             if tk is None:
                 raise Refused(f"take-cue (A29 take): {c['id']}: its spans, rests or manifest cannot be read")
             k = _place(target, x, 0.0, 0.0, float(c["end_s"]))
+            if xs is not None:
+                _place(s_target, xs, 0.0, 0.0, float(c["end_s"]))
+            if stereo:
+                how_read.append({"id": c["id"], "kind": "music", "role": role, "source": src_kind,
+                                 "stereo": xs is not None, "performance": bool((tk.get("manifest") or {}).get("performance"))})
             placed["cues"].append({"id": c["id"], "kind": "music", "at_s": 0.0, "dur_s": round(k / AUDIO_RATE, 3),
                                    "level_db": None, "part": c.get("_part"), "fade_in_s": 0.0, "fade_out_s": 0.0,
                                    "role": role, "shaping": None, "spans": len(tk.get("spans", [])),
@@ -7421,6 +7464,8 @@ def build_mix(plan: dict, film: Path, journal: Journal, *, draft: bool = False,
             if role in SC.SHAPED:               # A29 refined: the sub-bass kept, the voice's low-mids and the treble cut
                 shaping = SC.shaping_record(std)
                 x = span = SC.bed_shape(span, float(std["bed_lowmid_hz"]))
+                if xs is not None:                # A58: the same zero-phase shaping on the side (linear)
+                    xs = SC.bed_shape(xs[: len(span)], float(std["bed_lowmid_hz"]))
                 journal.decision("assembly", f"{c['id']} band-shaped: sub-bass kept under {SC.SUB_BASS_HZ:g} Hz, passed over "
                                  f"{float(std['bed_lowmid_hz']):g} Hz, treble shelved {SC.TREBLE_SHELF_DB:g} dB",
                                  "A29 refined: every bed and regional cue is band-shaped before it is levelled", unit=c["id"],
@@ -7434,6 +7479,18 @@ def build_mix(plan: dict, film: Path, journal: Journal, *, draft: bool = False,
         x = cue_fades(x, float(c["end_s"]) - float(c["start_s"]), fi, fo)
         gain = (level or 0.0) + float(c.get("gain_db", 0.0))
         k = _place(target, x, float(c["start_s"]), gain, float(c["end_s"]))
+        if stereo:
+            # A58: a stereo cue's side takes the mid's fades and gain; a mono ambience is decorrelated (its mid
+            # untouched, so the mono fold is the recording); a mono music cue stays centred (score-stereo warns)
+            decor = xs is None and c.get("kind") != "music"
+            if xs is not None:
+                xs = cue_fades(xs, float(c["end_s"]) - float(c["start_s"]), fi, fo)
+            elif decor:
+                xs = ST.decorrelate(x[: max(k, 0)])
+            if xs is not None:
+                _place(s_target, xs, float(c["start_s"]), gain, float(c["end_s"]))
+            how_read.append({"id": c["id"], "kind": c.get("kind"), "role": role, "source": src_kind,
+                             "stereo": xs is not None and not decor, "decorrelated": decor})
         placed["cues"].append({"id": c["id"], "kind": c.get("kind"), "at_s": float(c["start_s"]), "dur_s": round(k / AUDIO_RATE, 3),
                                "level_db": None if level is None else round(level, 2), "part": c.get("_part"),
                                "fade_in_s": fi, "fade_out_s": fo, "role": role, "shaping": shaping})
@@ -7453,12 +7510,17 @@ def build_mix(plan: dict, film: Path, journal: Journal, *, draft: bool = False,
             y, h, _ = segment_audio(g)           # A36: the clip's own sound, its edges carried past the cut and faded
             at0 = g["t_in"] - h / AUDIO_RATE
             _place(clips, y, at0)
+            if stereo:                           # A58: as recorded, its side through the same edges; a mono reel centred
+                if g.get("s") is not None:
+                    _place(s_clips, segment_audio(dict(g, x=g["s"]))[0], at0)
+                how_read.append({"id": s["id"], "kind": "clip", "source": g.get("source"), "stereo": g.get("s") is not None})
             arch.append((int(round(at0 * AUDIO_RATE)), y, 0.0, s["id"]))
             journal.decision("assembly", f"{s['id']} plays its own sound with A36 edges",
                              "A36: a clip's own sound never starts or stops on a hard cut of its noise floor", unit=s["id"],
                              evidence={"head": g["head"], "tail": g["tail"]})
             placed["clips"].append(s["id"])
-    placed["titles"], t_ys = title_tracks(plan)
+    t_sides: list | None = [] if stereo else None
+    placed["titles"], t_ys = title_tracks(plan, sides=t_sides)
     if missing_voice and not draft:
         raise Refused(f"voice WAVs missing for {', '.join(missing_voice)} (render with --draft to place silence)")
     why = take_refusal(bad_takes, unclean, narrator_off, eq_off, draft)
@@ -7484,15 +7546,29 @@ def build_mix(plan: dict, film: Path, journal: Journal, *, draft: bool = False,
         stems["voice100"] = stems["voice_grid"][: m // k * k].reshape(-1, k).any(axis=1)
         # A29 refined: phone-check, on pass 1's voice (pass 2 only re-peaks the same lines) against the score as heard
         stems["phone"] = SC.phone_check(voice, music * duck + amb, spans)
+    clips_own = clips.copy() if stereo else None     # A58: the clips bus before the titles join it (the stems split it)
     t_off = level_title_audio(placed["titles"], t_ys, (voice + clips + music * duck + amb).astype(np.float32), clips,
                               journal, draft=draft)
     del t_ys
     if t_off:
         raise Refused(f"title-audio-level (A40): {'; '.join(t_off)}")
     mix = (voice + clips + music * duck + amb).astype(np.float32)
+    side = None
+    if stereo:
+        # A58: each title's own side at the gain level_title_audio gave its mid; the duck on the music's side too
+        # (linked: one gain on both channels, so the image never moves while it ducks)
+        for r, ys_ in zip(placed["titles"], t_sides or []):
+            if ys_ is not None:
+                _place(s_title, ys_, r["at_s"], r["gain_db"])
+            how_read.append({"id": r["shot"], "kind": "title", "stereo": ys_ is not None})
+        s_music_ducked = (s_music * duck).astype(np.float32)
+        side = (s_clips + s_title + s_music_ducked + s_amb).astype(np.float32)
+        sides.update(music=s_music, music_ducked=s_music_ducked, amb=s_amb, clips=s_clips, title=s_title, side=side,
+                     music_mid=music,
+                     clips_mid=clips_own, title_mid=(clips - clips_own).astype(np.float32), cues=how_read)
     final: dict | None = {} if bus_capture is not None else None
     lifted = voice_ceiling_pass(mix, parts, clips, music, amb, placed, journal, draft=draft, work=work, duck=duck,
-                                capture=final)
+                                capture=final, side=side)
     if bus_capture is not None:
         # voice_ceiling_pass only ever re-places the voice bus (clips, music, duck and amb are pass 1's, held fixed).
         # The voice bus and every line are taken from the pass that made the returned mix: pass 1's when it kept the
@@ -7558,11 +7634,36 @@ def stem_file_name(line_id: str, used: set[str]) -> str:
     return name
 
 
-def stem_bytes(bus: dict) -> int:
+STEM_CHANNELS_STEREO = (("voice.wav", 1), ("clips.wav", 2), ("title.wav", 2), ("music_preduck.wav", 2),
+                        ("music_ducked.wav", 2), ("amb.wav", 2), ("duck.wav", 1))
+
+
+def stem_arrays(bus: dict, sides: dict | None = None) -> list[tuple[str, np.ndarray]]:
+    """The bus files ``write_stem_files`` writes, (name, samples), in order. Mono (``sides`` None): STEM_BUSES. Stereo
+    (A58): voice.wav and duck.wav mono (the voice is centred: each channel is it times stereo.G), clips.wav (a clip's
+    own sound), title.wav (the series titles), music_preduck.wav, music_ducked.wav and amb.wav as (n, 2)."""
+    if sides is None:
+        return [(rel, bus[key]) for rel, key in STEM_BUSES]
+    return [("voice.wav", bus["voice"]),
+            ("clips.wav", ST.from_ms(sides["clips_mid"], sides["clips"])),
+            ("title.wav", ST.from_ms(sides["title_mid"], sides["title"])),
+            ("music_preduck.wav", ST.from_ms(bus["music_preduck"], sides["music"])),
+            ("music_ducked.wav", ST.from_ms(bus["music_ducked"], sides["music_ducked"])),
+            ("amb.wav", ST.from_ms(bus["amb"], sides["amb"])),
+            ("duck.wav", bus["duck"])]
+
+
+def stem_bytes(bus: dict, sides: dict | None = None) -> int:
     """What ``write_stem_files`` puts on disk, to within the JSON: every bus and
-    line as float32 samples plus a header each."""
-    arrays = [bus[k] for _, k in STEM_BUSES] + [ln["audio"] for ln in bus.get("lines") or []]
-    return sum(4 * len(a) + STEM_WAV_HEADER_BYTES for a in arrays)
+    line as float32 samples (every channel) plus a header each."""
+    if sides is None:
+        arrays = [bus[k] for _, k in STEM_BUSES]
+    else:                                   # the stereo buses, counted without building them
+        n = len(bus["voice"])
+        return (4 * (2 * n + 5 * 2 * n) + 7 * STEM_WAV_HEADER_BYTES
+                + sum(4 * len(ln["audio"]) + STEM_WAV_HEADER_BYTES for ln in bus.get("lines") or []))
+    arrays += [ln["audio"] for ln in bus.get("lines") or []]
+    return sum(4 * np.asarray(a).size + STEM_WAV_HEADER_BYTES for a in arrays)
 
 
 def stems_post_gain(loud: dict) -> tuple[float, dict | None]:
@@ -7586,7 +7687,7 @@ def stems_post_gain(loud: dict) -> tuple[float, dict | None]:
 
 
 def write_stem_files(run_dir: Path, bus: dict, loud: dict, journal: Journal, *, min_free_gb: float = MIN_FREE_GB,
-                     disk_usage=shutil.disk_usage) -> Path:
+                     disk_usage=shutil.disk_usage, sides: dict | None = None) -> Path:
     """``--stems`` (loom Phase 2a): the four programme buses, the duck curve
     and every voice line's processed audio, under ``run_dir/stems`` (never
     off the render's own out folder, since ``run_dir`` always follows
@@ -7603,7 +7704,15 @@ def write_stem_files(run_dir: Path, bus: dict, loud: dict, journal: Journal, *, 
     (reconstructing mix-norm.wav from the stems is valid only when
     ``limiter`` is null), and the sha256 of every file and of work/mix.wav.
     Refused before any file is written when the stems would take the out
-    drive under ``min_free_gb``. Every file is journaled as an artifact."""
+    drive under ``min_free_gb``. Every file is journaled as an artifact.
+
+    A58 (stereo, ``sides`` from build_mix): loom and DaVinci Resolve get real
+    stereo stems: voice.wav mono (centred: each channel of the programme is it
+    times stereo.G, the constant-power law), clips.wav (a clip's own sound),
+    title.wav (the series titles), music_preduck.wav, music_ducked.wav and
+    amb.wav two channels; duck.wav mono (one gain, linked across L and R).
+    centre(voice) + clips + title + music_ducked + amb = work/mix.wav, to
+    float precision."""
     import soundfile as sf
     stems_dir = run_dir / "stems"
     lines_dir = stems_dir / "lines"
@@ -7611,7 +7720,7 @@ def write_stem_files(run_dir: Path, bus: dict, loud: dict, journal: Journal, *, 
         raise Refused(f"--stems: {stems_dir} exists but holds no stems.json, so it is not an earlier render's stems; "
                       "it is left untouched (move or remove it, then render again)")
     # the floor is checked before anything is removed, so a refused run keeps the earlier stems
-    need = stem_bytes(bus)
+    need = stem_bytes(bus, sides)
     anchor = _existing(run_dir)
     floor = drive_floor_gb(anchor, min_free_gb)
     free = disk_usage(anchor).free
@@ -7624,11 +7733,19 @@ def write_stem_files(run_dir: Path, bus: dict, loud: dict, journal: Journal, *, 
     gain_db, limiter = stems_post_gain(loud)
     mix_wav = run_dir / "work" / "mix.wav"
     lines = bus.get("lines") or []
+    stereo = sides is not None
     manifest = {"sample_rate": AUDIO_RATE, "length_samples": len(bus["voice"]),
                 "duration_s": round(len(bus["voice"]) / AUDIO_RATE, 6),
+                "layout": "stereo" if stereo else "mono",
                 "sums": {"mix": "voice + clips + music_ducked + amb = work/mix.wav, sample for sample",
                          "music": "music_preduck * duck = music_ducked",
-                         "voice": "every lines/ file placed at its start_sample sums to voice"},
+                         "voice": "every lines/ file placed at its start_sample sums to voice"} if not stereo else
+                        {"mix": "centre(voice) + clips + title + music_ducked + amb = work/mix.wav (two channels), to "
+                                "float precision; centre(x) is x times 0.70711 on each channel (the constant-power "
+                                "pan law, GRAMMAR A58)",
+                         "music": "music_preduck * duck = music_ducked, the one duck gain on both channels (linked)",
+                         "voice": "every lines/ file placed at its start_sample sums to voice (mono, centred)"},
+                "channels": dict(STEM_CHANNELS_STEREO) if stereo else None,
                 "mix": {"file": "work/mix.wav", "sha256": sha256_file(mix_wav)} if mix_wav.is_file() else None,
                 "post_gain_db": round(gain_db, 4), "post_gain_linear": round(10 ** (gain_db / 20), 8),
                 "limiter": limiter,
@@ -7647,8 +7764,8 @@ def write_stem_files(run_dir: Path, bus: dict, loud: dict, journal: Journal, *, 
         manifest["files"][rel] = sha256_file(p)
         journal.artifact("assembly", p, unit="stems", role=f"stems/{rel}")
 
-    for rel, key in STEM_BUSES:
-        put(rel, bus[key])
+    for rel, x in stem_arrays(bus, sides):
+        put(rel, x)
     index, used = [], set()
     for ln in lines:
         rel = f"lines/{stem_file_name(ln['id'], used)}.wav"
@@ -7822,9 +7939,15 @@ def _mix_at(parts: list[dict], ceiling: float, n: int, clips: np.ndarray, music:
     return (voice + clips + music * (duck_gain(voice) if duck is None else duck) + amb).astype(np.float32), got
 
 
+def _with_side(mix: np.ndarray, side: np.ndarray | None) -> np.ndarray:
+    """A58: the mix as the master hears it: the mono mix itself, or with its side, the stereo programme (n, 2)."""
+    return mix if side is None else ST.from_ms(mix, side)
+
+
 def voice_ceiling_pass(mix: np.ndarray, parts: list[dict], clips: np.ndarray, music: np.ndarray, amb: np.ndarray,
                        placed: dict, journal: Journal, *, draft: bool = False, work: Path | None = None,
-                       duck: np.ndarray | None = None, capture: dict | None = None) -> np.ndarray | None:
+                       duck: np.ndarray | None = None, capture: dict | None = None,
+                       side: np.ndarray | None = None) -> np.ndarray | None:
     """A15 refined (E14): measure pass 1's mix (its integrated loudness, so
     the lift to TARGET_LUFS) and, when that gain would push its true peak past
     TARGET_TP, run the loudness pass on a trial copy. Only when that master's
@@ -7840,8 +7963,11 @@ def voice_ceiling_pass(mix: np.ndarray, parts: list[dict], clips: np.ndarray, mu
     pass 1's limiter and each line's change. A bad take at the final ceiling
     (A13) is refused, a warning under --draft. ``capture``, when given
     (``--stems``) and a pass after the first made the mix, receives that last
-    pass's voice bus (``voice``) and its placements (``got``, per part)."""
-    m = _measure(mix)
+    pass's voice bus (``voice``) and its placements (``got``, per part).
+    ``side`` (A58): the programme's side (never the voice's: it is centred),
+    so the loudness, the true peak and the trial master are the stereo
+    programme's, as the master's own loudness pass measures it."""
+    m = _measure(_with_side(mix, side))
     if not math.isfinite(m["input_i"]) or m["input_i"] < -70:
         journal.decision("assembly", f"voice ceiling kept at {VOICE_TP:g} dBTP: silent programme",
                          "A15 refined (E14): the mix is too quiet to measure, so it has no lift to derive a ceiling from; one pass",
@@ -7855,7 +7981,7 @@ def voice_ceiling_pass(mix: np.ndarray, parts: list[dict], clips: np.ndarray, mu
           "predicted_tp": predicted, "master_tp": TARGET_TP, "limiter_margin_db": LIMIT_MARGIN_DB,
           "safety_db": VOICE_CEILING_SAFETY_DB, "derived_ceiling_raw_dbtp": raw, "derived_ceiling_dbtp": ceiling,
           "bound": bound, "bounds": {"floor": VOICE_TP_FLOOR, "upper": VOICE_TP}}
-    over, ev["pass1_limiter"] = _master_overreach(mix, predicted, work)
+    over, ev["pass1_limiter"] = _master_overreach(_with_side(mix, side), predicted, work)
     ev["pass1_overreach"] = over
     adjustable = any(p["kind"] in ("synthetic", "archival", "archival-file") for p in parts)
     if not over or ceiling >= VOICE_TP or not adjustable:
@@ -7870,7 +7996,7 @@ def voice_ceiling_pass(mix: np.ndarray, parts: list[dict], clips: np.ndarray, mu
     passes = [{"pass": 1, "ceiling_dbtp": VOICE_TP, "input_i": m["input_i"], "lift_db": lift}]
     while True:
         out, got = _mix_at(parts, ceiling, len(mix), clips, music, amb, duck, bus=capture)
-        mn = _measure(out)
+        mn = _measure(_with_side(out, side))
         lift_n = round(TARGET_LUFS - mn["input_i"], 2)
         nxt, nraw, nbound = derived_voice_ceiling(lift_n)
         passes.append({"pass": len(passes) + 1, "ceiling_dbtp": ceiling, "bound": bound, "input_i": mn["input_i"],
@@ -7992,21 +8118,38 @@ def edge_gain(n: int, *, rising: bool) -> np.ndarray:
     return (10 ** (db / 20)).astype(np.float32)
 
 
-def reel_audio(src, a: float, b: float) -> np.ndarray:
-    """A reel's sound from a to b (its own time, a >= 0), mono 48 kHz float."""
+def reel_audio(src, a: float, b: float, *, channels: int = 1) -> np.ndarray:
+    """A reel's sound from a to b (its own time, a >= 0), mono 48 kHz float; ``channels=2``: (n, 2)."""
     r = subprocess.run([ffmpeg(), "-v", "error", "-filter_threads", "1", "-threads", "1", "-ss", f"{max(0.0, a):.4f}",
-                        "-t", f"{max(0.0, b - a):.4f}", "-i", str(src), "-vn", "-ac", "1", "-ar", str(AUDIO_RATE),
+                        "-t", f"{max(0.0, b - a):.4f}", "-i", str(src), "-vn", "-ac", str(channels), "-ar", str(AUDIO_RATE),
                         "-f", "f32le", "-"], capture_output=True)
     if r.returncode:
-        return np.zeros(0, np.float32)
-    return np.frombuffer(r.stdout, dtype=np.float32).copy()
+        return np.zeros((0,) if channels == 1 else (0, channels), np.float32)
+    x = np.frombuffer(r.stdout, dtype=np.float32).copy()
+    return x if channels == 1 else x[: len(x) // channels * channels].reshape(-1, channels)
 
 
-def archival_segments(plan: dict, film: Path) -> list[dict]:
+def reel_side(src, a: float, b: float, n: int) -> tuple[np.ndarray | None, str]:
+    """A58: a reel's side, (L - R) * G (the law of reel_audio's mid, ffmpeg's (L + R) * G, so the stereo programme
+    carries the reel's own L and R at unity), from a to b, n samples long (the mid's length), when the reel is a real
+    stereo recording; None (centred) for a mono, dual-mono or dead-channel reel. Its kind (stereo.source_kind)."""
+    if TS.audio_channels(ffprobe(), str(src)) < 2:
+        return None, "mono"
+    x = reel_audio(src, a, b, channels=2)
+    kind = ST.source_kind(x)
+    if kind != "stereo":
+        return None, kind
+    s = (x[:, 0] - x[:, 1]) * np.float32(ST.G)           # ffmpeg's -ac 1 mid is (L + R) * G: the side's law matches
+    return np.pad(s, (0, max(0, n - len(s))))[:n].astype(np.float32), kind
+
+
+def archival_segments(plan: dict, film: Path, *, stereo: bool = False) -> list[dict]:
     """A36: every archival segment the mix places, in time order, with the
     reel's sound read EDGE_PAD_S either side and its speech runs: each
     archival line's span (at its A33(1b)-corrected start) and each clip shot
-    that plays its own sound."""
+    that plays its own sound. ``stereo`` (A58): a clip shot's segment also
+    carries its reel's side (``s``: None when the reel is mono, centred); an
+    archival line is dialogue, mono and centred, and carries none."""
     segs = []
     for ln in plan["lines"]:
         if not archival_span(ln):
@@ -8027,8 +8170,11 @@ def archival_segments(plan: dict, film: Path) -> list[dict]:
         src_in = float(s["in_s"])
         a = max(base, src_in - EDGE_PAD_S)
         x = reel_audio(src, a - base, src_in + (t_out - t_in) + EDGE_PAD_S - base)
+        side, kind = (reel_side(src, a - base, src_in + (t_out - t_in) + EDGE_PAD_S - base, len(x)) if stereo
+                      else (None, None))
         segs.append({"id": s["id"], "kind": "own", "asset": s.get("asset"), "src_in": src_in,
-                     "src_out": src_in + (t_out - t_in), "t_in": t_in, "t_out": t_out, "x": x, "x0": a, "shot": s})
+                     "src_out": src_in + (t_out - t_in), "t_in": t_in, "t_out": t_out, "x": x, "x0": a, "shot": s,
+                     "s": side, "source": kind})
     for g in segs:
         g["runs"] = CL.speech_runs(g["x"], g["x0"], sr=AUDIO_RATE)[0] if len(g["x"]) else []
         g["x_end"] = g["x0"] + len(g["x"]) / AUDIO_RATE
@@ -9333,6 +9479,91 @@ def loudness_lints(journal: Journal, loud: dict, *, draft: bool = False) -> list
     return [] if draft else refusals
 
 
+def stereo_sections(plan: dict) -> list[dict]:
+    """A58 (3): the programme's sections for the per-section stereo lints: each part (chapter) of the film, by its
+    shots' frames; a film with no parts is one section."""
+    fps = fps_of(plan)
+    out: dict = {}
+    for s in plan.get("shots") or []:
+        pid = s.get("_part") or "film"
+        a, b = s["f0"] / fps, s["f1"] / fps
+        if pid in out:
+            out[pid]["start_s"], out[pid]["end_s"] = min(out[pid]["start_s"], a), max(out[pid]["end_s"], b)
+        else:
+            out[pid] = {"id": pid, "start_s": a, "end_s": b}
+    return list(out.values()) or [{"id": "film", "start_s": 0.0, "end_s": float(plan.get("duration_s") or 0.0)}]
+
+
+def music_sections(placed: dict, plan: dict) -> list[dict]:
+    """A58 (3): the score's sections, for the mono-fold lint on the music bus: each music cue as placed, or each span
+    of a take (its own sections)."""
+    out = []
+    for c in placed.get("cues") or []:
+        if c.get("kind") != "music":
+            continue
+        tk = next((x.get("_take") for x in plan.get("cues") or [] if x.get("id") == c["id"] and x.get("_take")), None)
+        if tk:
+            out += [{"id": f"{c['id']}:{sp['id']}", "start_s": float(sp["start_s"]), "end_s": float(sp["end_s"])}
+                    for sp in tk.get("spans") or []]
+        else:
+            out.append({"id": c["id"], "start_s": float(c["at_s"]), "end_s": float(c["at_s"]) + float(c["dur_s"])})
+    return out
+
+
+def stereo_lints(journal: Journal, plan: dict, st: np.ndarray, sides: dict, placed: dict, *,
+                 draft: bool = False) -> list[str]:
+    """A58 (3), on the stereo programme before its loudness pass (a linear gain changes none of them):
+    ``stereo-correlation``: the programme's inter-channel correlation, and every section's (A58: each part), at least
+    0 (never out of phase); ``mono-fold``: every section of the programme, and every section of the score (each music
+    cue, or each span of a take) on the music bus, loses at most 3 dB in the mono fold-down; ``dialogue-centre``: over
+    the dialogue's speech, the programme's L/R balance within +-1 dB and the voice bus exactly centred (it has no side
+    by construction); ``score-stereo``: every music cue is a stereo performance (a mono cue is centred and warned:
+    re-perform it through ``python -m studio.engine.hall perform``; a warning, never a refusal, until the founder rules
+    that every film's score has been re-performed). Blocking on a final render (all but score-stereo), warnings under
+    --draft, --audio-only and --until. Returns the reasons to refuse."""
+    sev = "warn" if draft else "block"
+    refusals = []
+    whole = ST.measure(st)
+    rows, bad = ST.sections_ok(st, stereo_sections(plan))
+    corr_bad = [b for b in bad if "correlation" in b]
+    fold_bad = [b for b in bad if "mono fold" in b]
+    prog_corr_ok = not whole["judged"] or whole["correlation"] is None or whole["correlation"] >= ST.CORR_MIN
+    if not prog_corr_ok:
+        corr_bad.insert(0, f"the programme's correlation is {whole['correlation']:+.3f}, under {ST.CORR_MIN:g}")
+    journal.lint("stereo-correlation", not corr_bad, stage="assembly", phase="preflight", severity=sev, grammar="A58",
+                 evidence={"programme": whole, "sections": rows, "min": ST.CORR_MIN, "failed": corr_bad,
+                           "worst_windows": ST.worst_windows(st)})
+    mus_rows, mus_bad = [], []
+    secs = music_sections(placed, plan)
+    if secs:
+        # the music bus as the programme carries it (pre-duck: the duck is one gain, it moves no ratio), section by
+        # section, so no second film-long stereo copy is held
+        mus_rows, mus_bad = ST.sections_ok_ms(sides["music_mid"], sides["music"], secs)
+        mus_bad = [b for b in mus_bad if "mono fold" in b]
+    journal.lint("mono-fold", not fold_bad and not mus_bad, stage="assembly", phase="preflight", severity=sev,
+                 grammar="A58", evidence={"max_loss_db": ST.FOLD_LOSS_MAX_DB, "programme": rows, "score": mus_rows,
+                                          "failed": fold_bad + mus_bad})
+    spans = [(ln["speech_from_s"], ln["speech_to_s"]) for ln in placed["lines"] if ln.get("speech_from_s") is not None]
+    ev, centre_bad = ST.dialogue_centred(st, None, spans)
+    ev["voice_bus"] = {"side": "none: every voice line (narration, readings, archival audio) is placed at the centre"}
+    journal.lint("dialogue-centre", not centre_bad, stage="assembly", phase="preflight", severity=sev, grammar="A58",
+                 evidence=dict(ev, failed=centre_bad))
+    mono_music = [c for c in sides.get("cues") or [] if c.get("kind") == "music" and not c.get("stereo")]
+    journal.lint("score-stereo", not mono_music, stage="assembly", phase="preflight", severity="warn", grammar="A58",
+                 evidence={"cues": sides.get("cues") or [], "mono": [c["id"] for c in mono_music],
+                           "fix": None if not mono_music else
+                           "re-perform the score as a stereo take: python -m studio.engine.hall perform (A58 (2)); "
+                           "until then it plays centred"})
+    for c in sides.get("cues") or []:
+        if c.get("decorrelated"):
+            journal.decision("assembly", f"{c['id']}: a mono ambience, decorrelated for the stereo field",
+                             "A58 (1): its mid untouched (the mono fold is the recording), its side a velvet-noise "
+                             f"copy high-passed at {ST.DECOR_HP_HZ:g} Hz, {ST.DECOR_SIDE_DB:g} dB under it",
+                             unit=c["id"], evidence=c)
+    refusals += corr_bad + fold_bad + mus_bad + centre_bad
+    return [] if draft else refusals
+
+
 def limiter_overreach(lim: dict) -> list[str]:
     """How the limiter went past peak control, if it did: more than 1 dB of
     gain reduction for over 50 ms in total, more than 3 dB at any point, or
@@ -9353,13 +9584,14 @@ def _loudnorm_json(stderr: str) -> dict:
 
 
 def _measure(src: Path | np.ndarray) -> dict:
-    """loudnorm's first pass on a file or a mono 48 kHz float array:
+    """loudnorm's first pass on a file or a 48 kHz float array (mono, or (n, 2) stereo: A58, BS.1770 over both):
     integrated loudness, true peak, loudness range, gate threshold and target
     offset, as floats (silence measures input_i -inf). A failed or unreadable
     measurement raises EncodeError: it must never pass for silence."""
     cmd = [ffmpeg(), "-hide_banner", "-nostats"]
     if isinstance(src, np.ndarray):
-        cmd += ["-f", "f32le", "-ar", str(AUDIO_RATE), "-ac", "1", "-i", "pipe:0"]
+        ch = 1 if src.ndim == 1 else src.shape[1]           # A58: a stereo programme is (n, 2), interleaved
+        cmd += ["-f", "f32le", "-ar", str(AUDIO_RATE), "-ac", str(ch), "-i", "pipe:0"]
         data = np.ascontiguousarray(src, dtype=np.float32).tobytes()
     else:
         cmd += ["-i", str(src)]
@@ -9468,7 +9700,16 @@ def gain_reduction(src: Path, limited: Path, gain_db: float, block_ms: float = 1
     import soundfile as sf
     a, _ = sf.read(str(src), dtype="float64", always_2d=True)
     b, _ = sf.read(str(limited), dtype="float64", always_2d=True)
-    return _gr_stats(a.mean(axis=1) * 10 ** (gain_db / 20), b.mean(axis=1), block_ms)
+    # A58: a stereo programme's channels by their power (the limiter is linked, one gain on both), never their mean,
+    # which an out-of-phase pair would cancel; for one channel this is the channel itself
+    return _gr_stats(_power_mono(a) * 10 ** (gain_db / 20), _power_mono(b), block_ms)
+
+
+def _power_mono(x: np.ndarray) -> np.ndarray:
+    """One signal with the channels' summed power and the sign of their sum: for a mono file, the file itself."""
+    if x.shape[1] == 1:
+        return x[:, 0]
+    return np.sqrt(np.mean(x ** 2, axis=1)) * np.where(x.sum(axis=1) < 0, -1.0, 1.0)
 
 
 def _gr_stats(a: np.ndarray, b: np.ndarray, block_ms: float = 1.0) -> dict:
@@ -9898,7 +10139,7 @@ def render(film: Path | str, out: Path | str | None = None, *, height: int = 108
            workers: int = DEFAULT_WORKERS, burn_subtitles: bool = False, min_free_gb: float = MIN_FREE_GB,
            encode_preset: str = "slow", draft: bool = False, fit_voices_opt: bool = False, audio_only: bool = False,
            until_s: float | None = None, shots: str | tuple | None = None, journal: Journal | None = None,
-           write_stems: bool = False, write_layers: bool = False) -> dict:
+           write_stems: bool = False, write_layers: bool = False, mono: bool = False) -> dict:
     film = Path(film).resolve()
     out = Path(out).resolve() if out else film / "out"
     W, H = frame_size(height)
@@ -9912,7 +10153,7 @@ def render(film: Path | str, out: Path | str | None = None, *, height: int = 108
             pair = None
     resume_cmd = f"python -m studio.engine.render {film} --out {out} --res {height}" + (
         f" --until {until_s:g}" if until_s is not None else "") + (f" --shots {pair[0]}..{pair[1]}" if pair else "") + (
-        " --layers" if write_layers else "")
+        " --layers" if write_layers else "") + (" --mono" if mono else "")
     # A check render (--until, --shots) keeps its segments, mix and outputs apart: it never touches, or passes as, the
     # full render. A span (--shots) is named by its ends.
     check = (f"check-{until_s:g}s" if until_s is not None
@@ -9926,7 +10167,8 @@ def render(film: Path | str, out: Path | str | None = None, *, height: int = 108
         rate0 = {"fps": None, "master_fps": None, "master_fps_from": "unresolved before the plan"}
     settings = {"height": H, "width": W, **rate0, "workers": workers, "from": from_shot, "burn_subtitles": burn_subtitles,
                 "min_free_gb": min_free_gb, "encode_preset": encode_preset, "draft": draft, "fit_voices": fit_voices_opt,
-                "audio_only": audio_only, "until_s": until_s, "shots": f"{pair[0]}..{pair[1]}" if pair else shots}
+                "audio_only": audio_only, "until_s": until_s, "shots": f"{pair[0]}..{pair[1]}" if pair else shots,
+                "audio": "mono" if mono else "stereo"}
     current = {"stage": "scout", "unit": None}
     span = None
     n_req = int(workers)
@@ -10101,13 +10343,27 @@ def render(film: Path | str, out: Path | str | None = None, *, height: int = 108
         work = run_dir / "work"
         work.mkdir(parents=True, exist_ok=True)
         bus_capture: dict | None = {} if write_stems else None
+        sides: dict | None = None if mono else {}      # A58: the stereo programme, unless --mono
         with journal.unit("assembly", "mix", size={"driver": "seconds", "value": round(plan["duration_s"], 3)}) as u:
             stems: dict = {}
-            mix, placed = build_mix(plan, film, journal, draft=draft, work=work, stems=stems, bus_capture=bus_capture)
+            mix, placed = build_mix(plan, film, journal, draft=draft, work=work, stems=stems, bus_capture=bus_capture,
+                                    sides=sides)
             import soundfile as sf
-            sf.write(str(work / "mix.wav"), mix, AUDIO_RATE, subtype="FLOAT")
-            u.extra.update(placed=placed)
+            programme = mix if mono else ST.from_ms(mix, sides["side"])
+            sf.write(str(work / "mix.wav"), programme, AUDIO_RATE, subtype="FLOAT")
+            u.extra.update(placed=placed, audio="mono" if mono else "stereo")
         journal.artifact("assembly", work / "mix.wav", unit="mix", role="mix")
+        if mono:
+            journal.decision("assembly", "the programme is mono (--mono)", "A58: --mono is the fallback; the mix is the "
+                             "mono programme every lint judges, written as one channel, and the master's sound is mono",
+                             unit="mix")
+            st_refusals = []
+        else:
+            st_refusals = stereo_lints(journal, plan, programme, sides, placed, draft=advisory)
+        del programme
+        if st_refusals:
+            raise Refused(f"stereo (pre-flight): {'; '.join(st_refusals)} (GRAMMAR A58; render with --draft to accept "
+                          "it, or --mono)")
         share_refusals = sound_lints(journal, plan, mix, placed, draft=draft)
         if share_refusals:
             raise Refused(f"voice shares (pre-flight): {'; '.join(share_refusals)} (GRAMMAR 6.1; render with --draft to accept it)")
@@ -10144,7 +10400,8 @@ def render(film: Path | str, out: Path | str | None = None, *, height: int = 108
         if write_stems:
             # --stems (loom Phase 2a): additive only, after the loudness pass so the manifest can carry the
             # programme gain after the mix the buses reproduce, and whether the master limiter ran.
-            write_stem_files(run_dir, bus_capture, loud, journal, min_free_gb=min_free_gb)
+            write_stem_files(run_dir, bus_capture, loud, journal, min_free_gb=min_free_gb, sides=sides)
+        sides = None
         # Pre-flight, before any frame: a final master's loudness is linear, and its limiter only catches peaks (GRAMMAR 8.5).
         refusals = loudness_lints(journal, loud, draft=draft)
         refusals += title_mastered_lints(journal, placed, loud, draft=draft)
@@ -10362,7 +10619,8 @@ def render(film: Path | str, out: Path | str | None = None, *, height: int = 108
         rate = CAD.rate_str(master_rate_of(plan))
         enc_settings = {"codec": "libx264", "preset": encode_preset, "crf": MASTER_CRF, "pix_fmt": "yuv420p", "fps": rate,
                         "timescale": master_timescale(plan), "cfr": True,
-                        "color": "bt709", "audio": "aac 192k 48 kHz", "threads": threads}
+                        "color": "bt709", "threads": threads,
+                        "audio": "aac 192k 48 kHz mono" if mono else f"aac {MASTER_AUDIO_KBPS}k 48 kHz stereo"}
         with journal.unit("assembly", "encode", size={"driver": "seconds", "value": round(dur, 3)},
                           model={"name": "ffmpeg", "version": ffmpeg_version()}, settings=enc_settings,
                           resume=resume_cmd) as u:
@@ -10373,24 +10631,28 @@ def render(film: Path | str, out: Path | str | None = None, *, height: int = 108
                    "-c:v", "libx264", "-preset", encode_preset, "-crf", str(MASTER_CRF), "-r", rate, "-fps_mode", "cfr",
                    "-video_track_timescale", str(master_timescale(plan)), "-threads", str(threads),
                    "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
-                   "-c:a", "aac", "-b:a", "192k", "-ar", str(AUDIO_RATE), "-t", f"{dur:.6f}", "-movflags", "+faststart", str(master)]
+                   "-c:a", "aac", "-b:a", "192k" if mono else f"{MASTER_AUDIO_KBPS}k", "-ac", "1" if mono else "2",
+                   "-ar", str(AUDIO_RATE), "-t", f"{dur:.6f}", "-movflags", "+faststart", str(master)]
             r = subprocess.run(cmd, capture_output=True, text=True)
             if r.returncode:
                 raise EncodeError(f"master encode failed: {r.stderr[-800:]}")
             pr = probe_video(master)
             pr["frames"] = count_frames(master)
+            pr["audio_channels"] = TS.audio_channels(ffprobe(), str(master))
             u.extra.update(master={"width": pr["width"], "height": pr["height"], "fps": pr["fps"], "duration_s": pr["duration_s"],
-                                   "frames": pr["frames"]})
+                                   "frames": pr["frames"], "audio_channels": pr["audio_channels"]})
+        want_ch = 1 if mono else 2                 # A58: the master's sound is stereo, mono only under --mono
         ok_fmt = (pr["width"] == W and pr["height"] == H and CAD.probe_rate(pr.get("r_frame_rate")) == master_rate_of(plan)
                   and abs(pr["fps"] - fps_of(plan)) < 0.01
-                  and pr["frames"] == n_frames)
-        journal.lint("master-format", ok_fmt, stage="assembly", grammar="7.5", phase="post-render",
+                  and pr["frames"] == n_frames and pr["audio_channels"] == want_ch)
+        journal.lint("master-format", ok_fmt, stage="assembly", grammar="7.5, A58", phase="post-render",
                      evidence={"width": pr["width"], "height": pr["height"], "fps": pr["fps"], "r_frame_rate": pr.get("r_frame_rate"),
                                "expected_rate": rate, "frames": pr["frames"],
-                               "expected_frames": n_frames, "duration_s": pr["duration_s"]})
+                               "expected_frames": n_frames, "duration_s": pr["duration_s"],
+                               "audio_channels": pr["audio_channels"], "expected_audio_channels": want_ch})
         if not ok_fmt:
-            raise Refused(f"the master is {pr['width']}x{pr['height']} at {pr['fps']} fps with {pr['frames']} frames; "
-                          f"expected {W}x{H} at {rate} with {n_frames}")
+            raise Refused(f"the master is {pr['width']}x{pr['height']} at {pr['fps']} fps with {pr['frames']} frames and "
+                          f"{pr['audio_channels']} audio channels; expected {W}x{H} at {rate} with {n_frames} and {want_ch}")
         # A33(1c): every archival line heard over its own picture is measured in the master; a final render refuses a
         # conclusive offset more than 45 ms from the correction applied (a draft or check render journals it)
         seen = span_view(plan, span) if span else plan        # a span's lines, measured where they sit in its master
@@ -10407,6 +10669,8 @@ def render(film: Path | str, out: Path | str | None = None, *, height: int = 108
         # a full render also records the master's sha256, which ties sources.json to its film (T7).
         # A span (--shots) writes no sources file at all: its timeline is the film's, cut, and it is never published.
         extra = {"loudness": public_loudness(loud, run_dir), "master": master.name, "master_sha256": sha256_file(master),
+                 "audio": {"channels": 1 if mono else 2, "layout": "mono" if mono else "stereo",
+                           "codec": enc_settings["audio"]},
                  # the master's own run and whether it was a draft: --sources-only re-plans as the master was rendered,
                  # however many times it rewrites this file (its own run has no run.start)
                  "master_run": journal.run, "draft": bool(draft)}
@@ -10543,6 +10807,8 @@ def sources_only(film: Path | str, out: Path | str | None = None, *, journal: Jo
     same = prev.get("master_sha256") in (None, master_sha)
     if "loudness" in prev and same:         # an earlier render's record, with any absolute path made relative
         extra["loudness"] = public_loudness(prev["loudness"], out)
+    if "audio" in prev and same:            # A58: the master's channels, as its render recorded them
+        extra["audio"] = prev["audio"]
     # carried forward: the master's own run (never this rewrite's) and its draft-ness, as planned here
     extra.update(master="master.mp4", master_sha256=master_sha,
                  master_run=(prev.get("master_run") or prev.get("run")) if same else None, draft=bool(draft))
@@ -10606,6 +10872,8 @@ def main(argv=None) -> int:
                     help="also write every shot's clean plate with 1 s handles (ProRes 422 HQ), one full-length overlay "
                          "pass (ProRes 4444 with alpha) and layers.json under <out>/layers, after the master (journaled; "
                          "off by default, no effect on the master)")
+    ap.add_argument("--mono", action="store_true",
+                    help="the fallback: a mono programme and a mono master, as rendered before A58 (default: stereo)")
     a = ap.parse_args(argv)
     if a.sources_only:
         try:
@@ -10618,7 +10886,7 @@ def main(argv=None) -> int:
     try:
         s = render(a.film, a.out, height=a.res, from_shot=a.from_shot, workers=a.workers, burn_subtitles=a.burn_subtitles,
                    draft=a.draft, fit_voices_opt=a.fit_voices, audio_only=a.audio_only, until_s=a.until_s, shots=a.shots,
-                   write_stems=a.stems, write_layers=a.layers)
+                   write_stems=a.stems, write_layers=a.layers, mono=a.mono)
     except Refused as e:
         print(f"render: refused: {e}", file=sys.stderr)
         return 2

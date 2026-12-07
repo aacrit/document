@@ -17,6 +17,7 @@ import soundfile as sf
 
 from studio.engine import journal as J
 from studio.engine import render as R
+from studio.engine import stereo as ST
 from conftest import HEIGHT, WORKERS
 from test_render import _e14_plan, _wav
 
@@ -35,7 +36,17 @@ def _stems(run_dir: Path) -> tuple[dict, dict, list]:
     stems = run_dir / "stems"
     manifest = json.loads((stems / "stems.json").read_text(encoding="utf-8"))
     index = json.loads((stems / "lines" / "index.json").read_text(encoding="utf-8"))
-    return manifest, {k: _read(stems / f"{k}.wav") for k in BUSES}, index
+    bus = {k: _read(stems / f"{k}.wav") for k in BUSES}
+    if manifest.get("layout") == "stereo":          # A58: the series titles have a stem of their own
+        bus["title"] = _read(stems / "title.wav")
+    return manifest, bus, index
+
+
+def _programme(bus: dict) -> np.ndarray:
+    """The stems summed as the mix was: mono, or (A58) the centred voice plus the stereo buses."""
+    if "title" in bus:
+        return (ST.centre(bus["voice"]) + bus["clips"] + bus["title"] + bus["music_ducked"] + bus["amb"]).astype(np.float32)
+    return (bus["voice"] + bus["clips"] + bus["music_ducked"] + bus["amb"]).astype(np.float32)
 
 
 def _lines_sum(run_dir: Path, index: list, n: int) -> np.ndarray:
@@ -69,7 +80,13 @@ def _assert_lines_are_voice(run_dir: Path, index: list, voice: np.ndarray) -> No
 def _assert_buses_are_the_mix(run_dir: Path, manifest: dict, bus: dict) -> None:
     mix = _read(run_dir / "work" / "mix.wav")
     assert manifest["mix"]["sha256"] == J.sha256_file(run_dir / "work" / "mix.wav")
-    recon = (bus["voice"] + bus["clips"] + bus["music_ducked"] + bus["amb"]).astype(np.float32)
+    recon = _programme(bus)
+    if manifest.get("layout") == "stereo":
+        # A58: the stereo buses are the mid and side the mix was built from, so they sum to it to float precision
+        assert recon.shape == mix.shape and float(np.max(np.abs(recon - mix))) <= 1e-6
+        assert float(np.max(np.abs(bus["music_preduck"] * bus["duck"][:, None] - bus["music_ducked"]))) <= 1e-6
+        assert manifest["channels"]["voice.wav"] == 1 and manifest["channels"]["music_ducked.wav"] == 2
+        return
     assert np.array_equal(recon, mix)                                     # the mix, sample for sample
     assert np.array_equal((bus["music_preduck"] * bus["duck"]).astype(np.float32), bus["music_ducked"])
 
@@ -79,8 +96,7 @@ def _assert_mix_norm(run_dir: Path, manifest: dict, bus: dict) -> np.ndarray:
     sample: the residual sits 0.1 dB's worth under the signal. Returns the residual."""
     mix_norm = _read(run_dir / "work" / "mix-norm.wav")
     n = min(len(bus["voice"]), len(mix_norm))
-    recon = ((bus["voice"] + bus["clips"] + bus["music_ducked"] + bus["amb"])[:n]
-             * manifest["post_gain_linear"]).astype(np.float64)
+    recon = (_programme(bus)[:n] * manifest["post_gain_linear"]).astype(np.float64)
     ref = mix_norm[:n].astype(np.float64)
     resid = recon - ref
     rms_ref = math.sqrt(float(np.mean(ref ** 2)))
@@ -118,7 +134,7 @@ def test_stems_off_is_unchanged(rendered, stemmed):
 
 def test_stems_folder_has_every_file(stemmed):
     stems = Path(stemmed["out"]) / "stems"
-    for name in ("voice.wav", "clips.wav", "music_preduck.wav", "music_ducked.wav", "amb.wav", "duck.wav",
+    for name in ("voice.wav", "clips.wav", "title.wav", "music_preduck.wav", "music_ducked.wav", "amb.wav", "duck.wav",
                  "stems.json"):
         assert (stems / name).is_file(), name
     assert (stems / "lines" / "index.json").is_file()
