@@ -9794,6 +9794,10 @@ def readings_doc(plan: dict, *, durations: bool = True) -> list[dict]:
     and how long they are heard. ``durations=False`` skips reading the WAVs
     (the plan-time check that an on-screen-named speaker is still named here)."""
     readings = []
+    # Founder ruling 2026-12-06 (Not a Free Agent: Nehru's own AIR recording plays at V:R05): a speaker whose own
+    # recording the film plays is never credited "No recording of <name> was used." on his other, computer-read lines;
+    # those say only that a computer voice reads them.
+    recorded = {ln.get("speaker") for ln in plan["lines"] if ln.get("kind") == "testimony" and archival_span(ln)}
     for ln in plan["lines"]:
         if ln.get("kind") == "testimony":
             sp = plan["speakers"].get(ln.get("speaker"), {})
@@ -9812,7 +9816,8 @@ def readings_doc(plan: dict, *, durations: bool = True) -> list[dict]:
                              "start_s": ln.get("start_s"), "text": ln.get("text"),
                              # A56: the computer voice that reads it (engine:voice), stated here, never in the frame
                              "reader": (plan.get("reader_voices") or {}).get(ln["id"]),
-                             "credit": (f"Read by a computer voice. No recording of {sp.get('name', ln.get('speaker'))} was used."
+                             "credit": (("Read by a computer voice." if ln.get("speaker") in recorded else
+                                         f"Read by a computer voice. No recording of {sp.get('name', ln.get('speaker'))} was used.")
                                         if ln.get("read_by") else "original recording")})
             if archival_span(ln):
                 readings[-1].update(mark="ARCHIVE", clip=ln["clip"], in_s=float(ln["in_s"]), out_s=float(ln["out_s"]),

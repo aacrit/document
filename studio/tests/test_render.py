@@ -3921,3 +3921,17 @@ def test_e14_a_film_that_passes_is_unchanged_sample_for_sample(tmp_path, monkeyp
     else:                                                             # the derived ceiling would be lower, but nothing needs it
         assert ev["lift_db"] > 3.0 and ev["derived_ceiling_dbtp"] < R.VOICE_TP
         assert ev["pass1_limiter"]["max_reduction_db"] > 0.1 and ev["pass1_overreach"] == []
+
+
+def test_a_speaker_whose_own_recording_plays_is_never_credited_no_recording(tmp_path):
+    # founder ruling 2026-12-06 (Not a Free Agent): Nehru's AIR recording plays at V:R05; his other, computer-read
+    # lines say only "Read by a computer voice.", and a speaker with no recording keeps the full disclosure
+    plan = {"film": str(tmp_path), "assets": {"AIR": {}}, "reader_voices": {},
+            "speakers": {"jn": {"name": "Jawaharlal Nehru"}, "mj": {"name": "M. A. Jinnah"}},
+            "lines": [{"id": "V:R05", "kind": "testimony", "speaker": "jn", "archival_audio": True, "clip": "AIR",
+                       "in_s": 0.53, "out_s": 28.05},
+                      {"id": "V:R-D", "kind": "testimony", "speaker": "jn", "read_by": "kokoro"},
+                      {"id": "V:R-J", "kind": "testimony", "speaker": "mj", "read_by": "kokoro"}]}
+    by = {r["id"]: r["credit"] for r in R.readings_doc(plan, durations=False)}
+    assert by == {"V:R05": "original recording", "V:R-D": "Read by a computer voice.",
+                  "V:R-J": "Read by a computer voice. No recording of M. A. Jinnah was used."}
