@@ -346,3 +346,50 @@ def test_fit_voices_moves_the_films_top_level_music_and_moments(tmp_path):
     out = R.fit_voices(play, film, j, lengths=dict(lengths, R1=3.0))
     assert out["music"][0]["end_s"] == pytest.approx(20.8)             # a cue across the insertion plays on
     assert out["moments"][0]["end_s"] == pytest.approx(21.8) and out["moments"][0]["start_s"] == 18.0
+
+
+class _Rec:
+    """A journal that keeps its lints and decisions."""
+
+    def __init__(self):
+        self.lints, self.decisions = [], []
+
+    def lint(self, rule, passed, **kw):
+        self.lints.append(dict(kw, rule=rule, passed=passed))
+
+    def decision(self, stage, what, why, **kw):
+        self.decisions.append(dict(kw, what=what, why=why))
+
+
+def _noisy_human_rec():
+    ln = {"id": "N1", "kind": "narration", "text": "one two three four five six"}
+    noisy = R.human_session({"session": {"room_tone_dbfs": -55.0}, "lines": {"N1": {}}})
+    _, _, rec = R.process_take(_take(-40), ln, None, None, human=noisy)
+    assert not R.human_clean_verdict(rec["cleaned"], rec["level"])["ok"]
+    return ln, rec
+
+
+def test_a_founder_waiver_turns_voice_clean_into_a_journaled_warning():
+    # founder ruling 2026-12-06 (The Next Village): five lines accepted "good enough for this draft"
+    ln, rec = _noisy_human_rec()
+    j = _Rec()
+    unclean, _ = R.journal_take(j, ln, rec, draft=False)
+    assert unclean and [x["severity"] for x in j.lints if x["rule"] == "voice-clean"] == ["block"]
+    w = {"by": "founder", "date": "2026-12-06", "ruling": "good enough for this draft"}
+    j = _Rec()
+    unclean, _ = R.journal_take(j, dict(ln, voice_clean_waiver=w), rec, draft=False)
+    vc = [x for x in j.lints if x["rule"] == "voice-clean"]
+    assert unclean == [] and len(vc) == 1 and vc[0]["passed"] is False and vc[0]["severity"] == "warn"
+    assert vc[0]["evidence"]["waiver"] == w and vc[0]["evidence"]["floor_after_level_dbfs"] is not None
+    assert any("waived by the founder" in d["what"] for d in j.decisions)
+
+
+def test_only_a_well_formed_founder_waiver_waives():
+    ln, rec = _noisy_human_rec()
+    for bad in ({"by": "cos", "date": "2026-12-06", "ruling": "fine"}, {"by": "founder", "date": "today", "ruling": "x"},
+                {"by": "founder", "date": "2026-12-06", "ruling": " "}, "yes"):
+        j = _Rec()
+        unclean, _ = R.journal_take(j, dict(ln, voice_clean_waiver=bad), rec, draft=False)
+        assert unclean, bad
+        assert any(x["rule"] == "voice-clean-waiver" and x["severity"] == "block" for x in j.lints)
+    assert R.voice_clean_waiver({"id": "x"}) == (None, None)

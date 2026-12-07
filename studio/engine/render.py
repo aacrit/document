@@ -6121,10 +6121,31 @@ def _journal_level(journal: Journal, unit: str, g: float | None, m: dict, n: int
                                           "measured_looped": looped})
 
 
-def _journal_clean_human(journal: Journal, unit: str, rep: dict, level: float | None, draft: bool = False) -> list[str]:
+def voice_clean_waiver(ln: dict | None) -> tuple[dict | None, str | None]:
+    """A founder's per-line waiver of voice-clean for a human read (founder ruling 2026-12-06, The Next Village: five
+    lines "good enough for this draft"). The line states ``voice_clean_waiver: {by: "founder", date: "YYYY-MM-DD",
+    ruling: "<the founder's words>"}``. Returns (the waiver, None) when it is well formed, (None, why) when it is
+    present but not, and (None, None) when the line has none. Only the founder waives; the lint still runs and is
+    journaled with its measures, as a warning that names the ruling."""
+    w = (ln or {}).get("voice_clean_waiver")
+    if w is None:
+        return None, None
+    if not isinstance(w, dict):
+        return None, "voice_clean_waiver is not an object {by, date, ruling}"
+    probs = [p for p in (
+        None if w.get("by") == "founder" else "by is not 'founder' (only the founder waives voice-clean)",
+        None if re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(w.get("date") or "")) else "date is not YYYY-MM-DD",
+        None if str(w.get("ruling") or "").strip() else "ruling (the founder's words) is empty") if p]
+    return (None, "voice_clean_waiver: " + "; ".join(probs)) if probs else (dict(w), None)
+
+
+def _journal_clean_human(journal: Journal, unit: str, rep: dict, level: float | None, draft: bool = False,
+                         waiver: dict | None = None) -> list[str]:
     """A19 for a human narrator's take (clean_human, human_clean_verdict): the session's cleanup as a decision and
     voice-clean judged against the founder's -72 dBFS line, blocking on a final render, a warning under --draft.
-    Returns the reasons to refuse."""
+    A line the founder waived (``voice_clean_waiver``, well formed) is still judged and journaled with its measures,
+    as a warning that names the ruling, plus a decision recording the waiver; it never refuses. Returns the reasons
+    to refuse."""
     v = human_clean_verdict(rep, level)
     sess = rep.get("session") or {}
     journal.decision("assembly", f"{unit} (a human read): {rep.get('path') or 'not cleaned'}",
@@ -6132,9 +6153,17 @@ def _journal_clean_human(journal: Journal, unit: str, rep: dict, level: float | 
                      f"{CLEAN_AUDIBLE_DBFS:g} dBFS; neural isolation only as a journaled rescue", unit=unit,
                      evidence={"session": sess, "before": rep.get("before"), "after": rep.get("after"),
                                "floor_drop_db": rep.get("floor_drop_db"), "denoise": rep.get("denoise")})
-    journal.lint("voice-clean", v["ok"], stage="assembly", phase="preflight", unit=unit, severity="warn" if draft else "block",
-                 grammar="A19, RH-11", evidence=dict(v, human=True, session_cleanup=sess.get("cleanup")))
-    if v["ok"] or draft:
+    waived = waiver is not None and not v["ok"]
+    if waived:
+        journal.decision("assembly", f"{unit} voice-clean waived by the founder ({waiver.get('date')}): {waiver.get('ruling')}",
+                         "founder ruling 2026-12-06: a human read's line the founder accepts as it is (voice_clean_waiver); "
+                         "the lint is still measured and journaled, as a warning", unit=unit,
+                         evidence={"waiver": waiver, "why": v["why"], "floor_after_level_dbfs": v.get("floor_after_level_dbfs")})
+    journal.lint("voice-clean", v["ok"], stage="assembly", phase="preflight", unit=unit,
+                 severity="warn" if draft or waived else "block", grammar="A19, RH-11",
+                 evidence=dict(v, human=True, session_cleanup=sess.get("cleanup"),
+                               **({"waiver": waiver} if waiver is not None else {})))
+    if v["ok"] or draft or waived:
         return []
     return [f"{unit} (voice-clean, a human read: {'; '.join(v['why']) or v.get('fix')})"]
 
@@ -6709,6 +6738,8 @@ SOUND_LINTS: dict[str, dict] = {
                        "why": "a take too quiet to level, on the take alone (a music cue's copy stays in the mix)"},
     "voice-clean": {"class": "take-only", "plan": ("voice-clean",), "why": "A19, the take cleaned and levelled alone"},
     "voice-chop": {"class": "take-only", "plan": ("voice-chop",), "why": "A19, the take cleaned alone"},
+    "voice-clean-waiver": {"class": "take-only", "plan": ("voice-clean-waiver",),
+                           "why": "A19, a founder's per-line waiver of a human read's voice-clean, read from the line"},
     "voice-beside": {"class": "take-only", "plan": ("voice-beside",), "why": "A19 (a warning), the take cleaned alone"},
     "voice-peak-control": {"class": "take-only", "plan": ("voice-peak-control",),
                            "why": "A13 at A15's fixed voice ceiling, on the levelled take; its pass-2 copy at the "
@@ -6818,7 +6849,13 @@ def journal_take(journal, ln: dict, rec: dict, draft: bool) -> tuple[list[str], 
     what A19 refuses and the bad take's reason (None when it is not one)."""
     _journal_level(journal, ln["id"], rec["level"], rec["level_m"], rec["n"], DIALOGUE_LUFS, "dialogue")
     if rec["cleaned"] is not None and rec["cleaned"].get("human"):
-        unclean = _journal_clean_human(journal, ln["id"], rec["cleaned"], rec["level"], draft)
+        waiver, bad_waiver = voice_clean_waiver(ln)
+        if bad_waiver:                       # a malformed waiver waives nothing, and says why
+            journal.lint("voice-clean-waiver", False, stage="assembly", phase="preflight", unit=ln["id"],
+                         severity="warn" if draft else "block", grammar="A19, RH-11", evidence={"why": bad_waiver})
+        unclean = _journal_clean_human(journal, ln["id"], rec["cleaned"], rec["level"], draft, waiver)
+        if bad_waiver and not draft:
+            unclean = unclean + [f"{ln['id']} ({bad_waiver})"]
     else:
         unclean = _journal_clean(journal, ln["id"], rec["cleaned"], rec["level"], draft) if rec["cleaned"] is not None else []
     bad = None
