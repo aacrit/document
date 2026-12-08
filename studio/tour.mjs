@@ -7,7 +7,7 @@
 //
 // It reads the ledger item's regions of interest, `roi: [{name, x, y, w, h, cue?}]` (picture fractions, x and y the
 // top left corner; `cue` is what the narration says when it names the region, the name when absent), and returns a
-// path the engine draws: an opening stop at the fill, then one stop on each region the narration names, in the order
+// path the engine draws: an opening stop at the fill toward the first region named (A59), then one stop on each region the narration names, in the order
 // spoken. With no timings each stop is anchored to its cue (`at`), and the engine places it on the word from the
 // narration's own timing at plan time (studio/engine/tour.py parse_path and anchor_time, the captions' timing); with measured `words`
 // ([{w, t}], t in film seconds) and `start_s` it is timed here (`t`, shot seconds). The engine frames each region from
@@ -66,7 +66,11 @@ export function tour(item, { narration = null, words = null, start_s = 0, only =
   }
   if (!picks.length) return null;
   picks.sort((a, b) => a.i - b.i);
-  const stops = [{ t: 0, z: 1, x: 0.5, y: 0.5 }];
+  // GRAMMAR A59 (no double-back): the opening fill sits toward the first region named, so the first leg pushes in
+  // on it rather than panning away from the centre and back across it (the engine settles it inside the picture)
+  const b0 = picks[0].r;
+  const r6 = v => Math.round(v * 1e6) / 1e6;
+  const stops = [{ t: 0, z: 1, x: r6(b0.x + b0.w / 2), y: r6(b0.y + b0.h / 2) }];
   for (const p of picks) {
     if (words) {
       let t = Math.max(0, Math.round((words[p.i].t - start_s) * 1000) / 1000);

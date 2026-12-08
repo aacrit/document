@@ -681,6 +681,8 @@ def mini_film(tmp: Path, georef: dict | None, *, marks=True) -> Path:
 def build(film: Path, h: int = 360):
     from studio.engine.journal import Journal
     from studio.engine.render import build_plan, frame_size
+    from conftest import measure
+    measure(film)                              # A59 (R-C7): the sheet is measured before a release plan
     Wf, Hf = frame_size(h)
     return build_plan(film, W=Wf, H=Hf, burn_subtitles=False, journal=Journal(film="r5b-test"))
 

@@ -312,7 +312,11 @@ def tour_stops(roi: list[dict], words: list[dict], t0: float, dur: float, size, 
     if not picks:
         return None
     picks.sort(key=lambda p: p[0])
-    stops = [{"t": 0.0, "z": 1.0, "x": 0.5, "y": 0.5, "from": "tour: the fill", "placed": "engine"}]
+    # A59 (R-C2, no double-back): the opening fill sits toward the first region named, so the first leg pushes in
+    # on it rather than panning away from the centre and back across it
+    b0 = roi_box(picks[0][1])
+    stops = [{"t": 0.0, "z": 1.0, "x": round((b0[0] + b0[2]) / 2.0, 6), "y": round((b0[1] + b0[3]) / 2.0, 6),
+              "from": "tour: the fill", "placed": "engine"}]       # settled inside the picture when drawn
     for t, r, c, sp in picks:
         st = roi_stop(r, size, aspect, zmax)
         st.update(t=max(0.0, min(dur, t)), roi=r.get("name"), at=c, placed="engine", **_anchor_fields(sp, t0),
@@ -2179,6 +2183,9 @@ def build(stops: list[dict], dur: float, size, aspect: float, zmax: float, *, no
             raise TourError(f"stop times go back: {b.get('from')} at {float(b['t']):.3f} s after "
                             f"{a.get('from')} at {float(a['t']):.3f} s")
     pts = [dict(settle(s, size, aspect), t=float(s["t"]), hold=float(s.get("hold", 0.0))) for s in stops]
+    # A59 (R-C4, founder 2026-12-07: A54(c) "never from rest" repealed): a path whose every stop says ``rest`` (the
+    # cinematographer's) holds still between its moves, and each move starts and ends eased, from rest to rest
+    rest = all(bool(s.get("rest")) for s in stops)
     after = TOUR["hold_creep_after_s"]
     segs: list[dict] = []
     held: list[dict] = []
@@ -2187,6 +2194,9 @@ def build(stops: list[dict], dur: float, size, aspect: float, zmax: float, *, no
         """A hold from t0 to t1 at p (or, ``into``, a hold that must end on p). A54: a hold that opens the
         still or runs into the cut always creeps, however short (never from rest, never a dead stop)."""
         if t1 - t0 <= EPS:
+            return p
+        if rest:
+            segs.append({"t0": t0, "t1": t1, "a": p, "b": p, "kind": "hold", "how": "rest"})
             return p
         edge = force or t0 <= EPS or t1 >= dur - EPS        # A54: a framing beside a hard cut drifts too
         if t1 - t0 <= after + EPS and not edge:
@@ -2212,7 +2222,8 @@ def build(stops: list[dict], dur: float, size, aspect: float, zmax: float, *, no
         nxt = pts[i + 1] if i + 1 < len(pts) else None
         leave = min(p["t"] + p["hold"], nxt["t"] if nxt else dur)
         by_cut = bool(p.get("cut") or (nxt is not None and nxt.get("cut")))
-        if i == 0 and p["t"] <= EPS and nxt is not None and leave > EPS and not _same(p, nxt) and not by_cut:
+        if (i == 0 and p["t"] <= EPS and nxt is not None and leave > EPS and not _same(p, nxt) and not by_cut
+                and not rest):
             # A54: the still's opening hold leaves the cut already moving, at the creep's speed along its first
             # leg (so it never turns back, and a sweep the whole picture needs keeps its depth)
             k = min(0.5, M.creep_rate(*_leg_dist(p, nxt, size, aspect)) * leave)
@@ -2247,9 +2258,12 @@ def build(stops: list[dict], dur: float, size, aspect: float, zmax: float, *, no
     # A54 (entering mid-move): the first segment enters at the creep's speed, the last leaves at it, and a leg
     # next to a creep slows to it rather than stopping
     M.enter_moving(segs, lambda a, b: _leg_dist(a, b, size, aspect))
+    if rest:
+        for g in segs:                        # A59: every move from rest to rest
+            g["v0"] = g["v1"] = 0.0
     zs = [s["a"]["z"] for s in segs] + [s["b"]["z"] for s in segs]
     return {"segments": segs, "stops": pts, "dur": dur, "size": [float(size[0]), float(size[1])], "aspect": aspect,
-            "z_max": max(zs), "z_min": min(zs), "held": held, "zmax_allowed": zmax, "cuts": cuts}
+            "z_max": max(zs), "z_min": min(zs), "held": held, "zmax_allowed": zmax, "cuts": cuts, "rest": rest}
 
 
 def at(tl: dict, t: float) -> dict:
@@ -3007,7 +3021,9 @@ def shot_schema(shot: dict) -> tuple[list[str], list[str]]:
                 bad.append(f"subject_at.at is a cue the narration speaks or a word index, not {sa.get('at')!r}")
             if sa.get("line") is not None and not isinstance(sa["line"], str):
                 bad.append("subject_at.line is a line id")
-            unknown += [f"subject_at.{x}" for x in sorted(set(sa) - {"at", "line"})]
+            if sa.get("region") is not None and not (isinstance(sa["region"], str) and sa["region"].strip()):
+                bad.append("subject_at.region names a region or person of the still (A59), a string")
+            unknown += [f"subject_at.{x}" for x in sorted(set(sa) - {"at", "line", "region"})]
         elif not (isinstance(sa, str) and sa.strip()):
             bad.append(f"subject_at is a cue (a string) or {{at, line?}}, not {sa!r}")
     if shot.get("match") is not None and shot["match"] != "prev":

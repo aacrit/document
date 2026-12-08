@@ -131,20 +131,21 @@ def test_settle_before_move_requires_1_5s_for_a_face():
 # --------------------------------------------------------------------------
 
 
-def test_never_from_rest_warns_on_a_dead_opening_hold():
-    # A54: min-move-after-cut is now "never from rest": an opening that sits still warns
+def test_an_opening_at_rest_is_reported_never_warned():
+    # A59 (R-C4): A54(c) "never from rest" is repealed: an opening that sits still is a shot, reported only
     segs = [{"t0": 0.0, "t1": 0.6, "kind": "hold", "a": {"z": 1.0, "x": 0.1, "y": 0.5},
              "b": {"z": 1.0, "x": 0.1, "y": 0.5}},
             {"t0": 0.6, "t1": 4.0, "kind": "move", "a": {"z": 1.0, "x": 0.1, "y": 0.5},
              "b": {"z": 1.0, "x": 0.9, "y": 0.5}}]
     r = TL.min_move_after_cut(make_tl(segs))
-    assert not r["ok"] and r["from_rest"] and r["rule"] == "never from rest"
+    assert r["ok"] and r["from_rest"] and "A59" in r["rule"]
 
 
-def test_never_from_rest_warns_on_a_move_eased_from_zero():
+def test_a_move_eased_from_zero_is_allowed():
     segs = [{"t0": 0.0, "t1": 4.0, "kind": "move", "a": {"z": 1.0, "x": 0.1, "y": 0.5},
              "b": {"z": 1.0, "x": 0.9, "y": 0.5}}]
-    assert not TL.min_move_after_cut(make_tl(segs))["ok"]          # no v0: the rostrum's own ease from rest
+    r = TL.min_move_after_cut(make_tl(segs))                        # no v0: the rostrum's own ease from rest
+    assert r["ok"] and r["from_rest"]
 
 
 def test_never_from_rest_passes_a_move_entered_at_the_creep():
@@ -388,6 +389,8 @@ def _item(film, aid, fn):
 
 
 def _plan(film, name="cine4-fixture"):
+    from conftest import measure
+    measure(film)                              # A59 (R-C7): a still the test redrew is measured before a release plan
     j = J.Journal(film=name)
     return R.build_plan(film, W=FW, H=FH, burn_subtitles=False, journal=j), j
 
@@ -435,8 +438,7 @@ def test_plan_steers_the_engine_s_own_pass_clear_of_the_lower_third(film):
     _edit(film, lambda p: _shot(p, "S3").update(preset=None, camera=None))
     plan, j = _plan(film, "cine4-engine")                   # must not raise: the engine steers, or is never refused
     s3 = next(s for s in plan["shots"] if s["id"] == "S3")
-    sub = s3["_cam"].get("subject") or {}
-    assert sub.get("avoid_clear") is not None               # A47's end_pose ran with the must_show box to avoid
+    assert s3["_cam"]["macro"] == "CINE"                     # A59: the engine's own path is the cinematographer's
     tl = s3["_cam"]["tour"]
     wins = TL.frame_windows(tl, float(plan["fps"]))
     box = T.roi_box(next(r for r in s3["_item"]["roi"] if r.get("name") == "subject"))

@@ -1,6 +1,10 @@
 {
   "_note": "A45: the house vision stack, pinned. Model files live outside git (DOCUMENT_VISION_MODELS, default model_dir); each is checked against its sha256 before use, and a mismatch is a missing model (the pipeline degrades, never blocks). The VL is pinned by its Ollama digest. Bump a pin only with a new sha256 and a rulebook note: every cached measurement is keyed by these.",
-  "model_dir": "D:/document-media/models/mediapipe",
+  "model_dir": "C:/Users/aacri/document-work/models/vision",
+  "never_on": [
+    "D:"
+  ],
+  "_never_on_note": "A59 (founder 2026-12-07; D: failing since 2026-10): no model file, cache or Ollama store is read from or written to these drives. The models were re-fetched to model_dir on C: against the pins below (python -m studio.engine.regions fetch). The VL's store is OLLAMA_MODELS, which must be on C: too.",
   "mediapipe": {
     "package": "mediapipe==1.1.1",
     "object": {
@@ -17,6 +21,21 @@
       "file": "pose_landmarker_full.task",
       "url": "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task",
       "sha256": "5134a3aad27a58b93da0088d431f366da362b44e3ccfbe3462b3827a839011b1"
+    }
+  },
+  "opencv": {
+    "_note": "A59: the always-available stack (no torch, no GPU): YuNet faces and PP-OCRv3 text detection through OpenCV's own dnn. The model files are opencv_zoo's, pinned by sha256 (equal to their git-LFS oids in opencv/opencv_zoo).",
+    "version": "5.0.0",
+    "wheel": "5.0.0.93",
+    "face": {
+      "file": "face_detection_yunet_2023mar.onnx",
+      "url": "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx",
+      "sha256": "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"
+    },
+    "text": {
+      "file": "text_detection_en_ppocrv3_2023may.onnx",
+      "url": "https://github.com/opencv/opencv_zoo/raw/main/models/text_detection_ppocr/text_detection_en_ppocrv3_2023may.onnx",
+      "sha256": "03f550c6b406fda8bf54bd8327815f6c7e2edd98cea02348c93d879254366587"
     }
   },
   "vl": {

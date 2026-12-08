@@ -215,7 +215,9 @@ def test_an_engine_stop_that_may_not_bind_is_reframed_never_refused():
     assert any("primary subject" in w for w in T.binding_check(item, ["Bush"], region, T.person_regions(item)))
     cam = cam_for({"camera": "tour", "_dur": 8.0, "start_s": 9.0}, item=item, words=ws)
     st = cam["tour"]["stops"][1]
-    assert cam["cine"]["reframed"] and st.get("reframed") == "person-1" and "roi" not in st and st["z"] == 1.0
+    # re-framed to the whole: the fill the tour opened on (A59: toward the first region named), as far as its creep
+    assert cam["cine"]["reframed"] and st.get("reframed") == "person-1" and "roi" not in st
+    assert st["z"] == pytest.approx(1.0, abs=M.TOUR["whole_creep_max"] - 1.0)
     assert not T.anchor_identity_check(cam["tour"], item, cam["cine"]["regions"], cam["cine"]["persons"])
     # a person writing the same binding is refused
     bad = ident([{"t": 0}, {"roi": "person-1", "at": "Bush", "lead_s": 1.2, "hold": 2.0}], ws, item=item)
@@ -408,6 +410,8 @@ def _item(film, aid, fn):
 
 
 def _plan(film, name="cine5"):
+    from conftest import measure
+    measure(film)                              # A59 (R-C7): a still the test redrew is measured before a release plan
     j = J.Journal(film=name)
     return R.build_plan(film, W=W, H=H, burn_subtitles=False, journal=j), j
 
@@ -459,9 +463,9 @@ def test_plan_auto_boxes_never_block_and_a_low_one_degrades_to_the_whole(film):
     _edit(film, lambda p: _shot(p, "S3").update(preset="HOLD"))
     plan, j = _plan(film, "cine5-auto")
     cam = next(s for s in plan["shots"] if s["id"] == "S3")["_cam"]
-    # the whole picture is toured: A54's chooser gives the still the WHOLE move (the ignored box locates no one),
-    # which sweeps it end to end itself
-    assert cam["move"]["move"] == "WHOLE" and cam["subject"]["src"] == "whole"
+    # the whole picture is toured: A59's cinematographer reveals it in one sweep end to end (the ignored box locates
+    # no one, so someone unlocated needs the whole picture seen)
+    assert cam["macro"] == "CINE" and cam["shot_plan"]["motives"] == ["REVEAL"]
     assert T.covered([w for _, w in R.still_windows(cam, {"_dur": 4.0}, (1500, 1050), W, H)], (0, 0, 1, 1), (1500, 1050))
     evs = J.read(j.path)
     assert [e["status"] for e in lints(evs, "tour-people") if e["unit"] == "S3"] == ["pass"]
@@ -575,7 +579,8 @@ def test_a_panorama_s_two_ends_are_each_still_visited_after_unbinding():
     rf = cam["cine"]["reframed"]
     assert {r["person"] for r in rf} == {"subject", "person-1"} and all(r["now"] == "whole" for r in rf)
     st = [s for s in cam["tour"]["stops"] if s.get("reframed")]
-    assert all(s["z"] == 1.0 for s in st) and st[0]["x"] < 0.5 < st[1]["x"]          # each end, at the fill
+    assert all(s["z"] == pytest.approx(1.0, abs=M.TOUR["whole_creep_max"] - 1.0) for s in st)   # at the fill
+    assert st[0]["x"] < 0.5 < st[1]["x"]                                              # each end
     _never_refused(cam, shot, item, PANORAMA)
 
 

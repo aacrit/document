@@ -213,7 +213,8 @@ def test_the_js_tour_helper_agrees_with_the_engine():
     # a region named too late to reach is left out, in both
     py_short = T.tour_stops(item["roi"], words, 9.0, 3.0, LANDSCAPE43, A, 2.0)
     assert [s.get("roi") for s in short] == [s.get("roi") for s in py_short] == [None, "road"]
-    assert by_cue == [{"t": 0, "z": 1, "x": 0.5, "y": 0.5}, {"at": "Bengal", "roi": "road"}, {"at": "the mill", "roi": "the mill"}]
+    # A59: the opening fill sits toward the first region named (the road), never the centre, so nothing doubles back
+    assert by_cue == [{"t": 0, "z": 1, "x": 0.25, "y": 0.25}, {"at": "Bengal", "roi": "road"}, {"at": "the mill", "roi": "the mill"}]
     assert bare == "tour" and none is None
     py = T.tour_stops(item["roi"], words, 9.0, 8.0, LANDSCAPE43, A, 2.0)
     roi = {r["name"]: r for r in item["roi"]}
@@ -382,6 +383,8 @@ def _item(film, aid, fn):
 
 
 def _plan(film, name="a41"):
+    from conftest import measure
+    measure(film)                              # A59 (R-C7): a still the test redrew is measured before a release plan
     j = J.Journal(film=name)
     return R.build_plan(film, W=W, H=H, burn_subtitles=False, journal=j), j
 
@@ -436,13 +439,13 @@ def test_an_unlocated_person_tours_a_hold_rather_than_crop_them_out(film):
     _edit(film, lambda p: _shot(p, "S3").update(preset="HOLD"))
     plan, j = _plan(film, "a41-cover")
     cam = next(s for s in plan["shots"] if s["id"] == "S3")["_cam"]
-    # A54: HOLD lets the move chooser choose; with nobody located and no subject it takes the WHOLE, whose pass
-    # sweeps the whole picture for the unlocated person (A7) exactly as the covering pass did
-    assert cam["covering"] or ((cam.get("move") or {}).get("move") == "WHOLE" and cam["subject"]["need_whole"])
+    # A59: HOLD lets the cinematographer choose; with someone unlocated it reveals the whole picture in one sweep
+    # (A7), never a covering pass that comes back on itself
+    assert cam["macro"] == "CINE" and cam["shot_plan"]["motives"] == ["REVEAL"] and not cam["covering"]
+    assert not T.reversals(cam["tour"])
     evs = J.read(j.path)
     assert [e["status"] for e in lints(evs, "tour-people") if e["unit"] == "S3"] == ["pass"]
-    assert any(e["kind"] == "decision" and e.get("unit") == "S3" and ("covering" in e.get("what", "")
-               or "WHOLE" in e.get("what", "")) for e in evs)
+    assert any(e["kind"] == "decision" and e.get("unit") == "S3" and "REVEAL" in e.get("what", "") for e in evs)
 
 
 def test_the_softness_cap_refuses_without_a_stated_exception(film):
@@ -482,8 +485,9 @@ def test_a_macro_past_the_cap_stops_at_it(film):
 
 def test_speed_and_reversal_are_warnings_never_refusals(film):
     def edit(p):
-        _shot(p, "S3").update(preset=None, dur_s=3.25, camera=[{"t": 0, "x": 0.0, "y": 0.0, "z": 1.2},
-                                                               {"t": 0.8, "x": 1.0, "y": 1.0, "z": 1.2},
+        # A59: one direction only (a pan that came back inside the still is refused below): fast, then on to the cut
+        _shot(p, "S3").update(preset=None, dur_s=3.25, camera=[{"t": 0, "x": 1.0, "y": 1.0, "z": 1.2},
+                                                               {"t": 0.3, "x": 0.5, "y": 0.5, "z": 1.2},
                                                                {"t": 3.25, "x": 0.0, "y": 0.0, "z": 1.2}])
         s4 = _shot(p, "S4")
         s4.update(asset="FX-STILL-A", preset=None, transition_in={"type": "cut"}, start_s=7.75, dur_s=4.0,
@@ -497,6 +501,10 @@ def test_speed_and_reversal_are_warnings_never_refusals(film):
     assert sp and sp[0]["status"] == "fail" and sp[0]["severity"] == "warn"
     rv = [e for e in lints(evs, "tour-continuity") if e["unit"] == "S4"]
     assert rv and rv[0]["status"] == "fail" and rv[0]["severity"] == "warn" and "pan x" in rv[0]["evidence"]["reversed"]
+    # A59 (R-C2): a path that comes back on itself inside the still is refused, authored or not
+    _edit(film, lambda p: _shot(p, "S3")["camera"].__setitem__(2, {"t": 3.25, "x": 1.0, "y": 1.0, "z": 1.2}))
+    with pytest.raises(R.Refused, match=r"camera-double-back \(S3\)"):
+        _plan(film, "a41-double-back")
 
 
 def test_a_reversal_across_a_cut_warns(film):
@@ -550,18 +558,14 @@ def test_a_hold_that_shows_part_of_the_picture_tours_it_unless_authored(film):
     _edit(film, lambda p: _shot(p, "S3").update(preset="HOLD"))               # people: false; 10:7 at the fill shows 80%
     plan, j = _plan(film, "a41-hold-cover")
     cam = next(s for s in plan["shots"] if s["id"] == "S3")["_cam"]
-    # A47: the HOLD becomes the default pass, which ends on the subject; nobody is in the picture and the ledger
-    # names no subject, so the subject is the whole picture. Its fill shows 80% of it, under WHOLE_HOLD_MIN_SHOWN
-    # (founder ruling, option (c)): one sweep end to end shows it all, then a drift. A54: the move chooser gives
-    # a still with no subject the WHOLE move, which draws that pass itself, so no covering re-draw is needed
-    assert cam["move"]["move"] == "WHOLE" and cam["macro"] == "DEFAULT" and not cam["covering"]
-    assert cam["subject"]["src"] == "whole"
-    assert cam["subject"]["whole_mode"] == "sweep" and not T.reversals(cam["tour"])
-    assert T.covered([w for _, w in R.still_windows(cam, {"_dur": 4.0}, (1500, 1050), W, H)], (0, 0, 1, 1), (1500, 1050))
+    # A59 (R-C4): nobody is in the picture and the sentence names nothing in it: the still rests (HOLD), at the
+    # fill (A41), never a covering pass; what the rest leaves out is reported for review (tour-partial)
+    assert cam["macro"] == "CINE" and cam["shot_plan"]["shot"] == "HOLD" and not cam["covering"]
+    assert not T.reversals(cam["tour"]) and all(g["kind"] == "hold" for g in cam["tour"]["segments"])
     evs = J.read(j.path)
-    assert any(e["kind"] == "decision" and e.get("unit") == "S3" and e.get("what", "").startswith("S3: WHOLE")
+    assert any(e["kind"] == "decision" and e.get("unit") == "S3" and e.get("what", "").startswith("S3: WIDE HOLD")
                for e in evs)
-    assert not [e for e in lints(evs, "tour-partial") if e["unit"] == "S3"]
+    assert [e["severity"] for e in lints(evs, "tour-partial") if e["unit"] == "S3"] == ["review"]
     # a person the ledger has not located still needs the whole picture: the pass covers it (A7)
     _item(film, "FX-STILL-A", lambda i: i.update(people=True))
     plan, j = _plan(film, "a41-hold-cover-whole")

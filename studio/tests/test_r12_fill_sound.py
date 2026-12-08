@@ -34,6 +34,8 @@ def _shot(play, sid):
 
 
 def _plan(film, name="r12"):
+    from conftest import measure
+    measure(film)                              # A59 (R-C7): a still the test redrew is measured before a release plan
     j = J.Journal(film=name)
     return R.build_plan(film, W=640, H=360, burn_subtitles=False, journal=j), j
 
@@ -148,9 +150,12 @@ def test_a34_a_still_fills_stops_short_at_the_limit_and_the_film_may_raise_it(fi
     """A41 supersedes A34 for stills: a still never stops short of the fill. Too small to fill the 1080p master
     under the cap, it states fill_exception and is held whole, at every delivery."""
     _edit(film, lambda p: _shot(p, "S5").update(preset="FILL"))                  # FX-STILL-C, a 300x420 portrait
+    with pytest.raises(R.Refused, match=r"screenplay-fill"):                     # A59 (R-C8): not a screenplay word
+        _plan(film, "fill-still-word")
+    _edit(film, lambda p: _shot(p, "S5").pop("preset"))
     plan, j = _plan(film, "fill-still")
     cam = next(s for s in plan["shots"] if s["id"] == "S5")["_cam"]
-    assert cam["fill_exception"] and cam["opens_whole"] and cam["declared_preset"] == R.FILL
+    assert cam["fill_exception"] and cam["opens_whole"]
     evs = J.read(j.path)
     assert [e["status"] for e in lints(evs, "still-first-frame-whole") if e["unit"] == "S5"] == ["pass"]
     assert [e["severity"] for e in lints(evs, "tour-exception-review") if e["unit"] == "S5"] == ["review"]

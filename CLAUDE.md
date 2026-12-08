@@ -101,6 +101,10 @@ See `CHARTER.md` for its surfaces and kill dates, and `contract.yaml` for what
 - Sound is stereo (GRAMMAR A58): every bus is its mono mid plus a side, the master AAC stereo; `--mono` renders mono as
   before. `python -m studio.engine.hall perform --stems <dir> --seating <json> --out <take.wav>` performs a score's dry
   per-player stems in a modelled room on an ORTF pair; `python -m studio.engine.hall check <wav>` runs the stereo lints on it.
+- `python -m studio.engine.regions <film dir> --write`: GRAMMAR A59's analysis of every still (YuNet faces, text, saliency,
+  objects; CPU, models pinned in `studio/vision-models.json`, on C:), cached beside the stills ledger; `--check` lists the
+  unmeasured (a release render refuses any); `fetch` downloads the pinned models. `python -m studio.engine.cinematographer
+  plan <film dir>` prints each still's planned shot (no render); `migrate <film dir> --write` retires FILL.
 - `python -m studio.engine.score <film dir> [--wavs <dir>]`: the house score standard (GRAMMAR A29) checked offline on the
   film's cue WAVs as its screenplay places them, with no mix rendered; `--wavs` swaps in a re-scored set of cues.
 - GRAMMAR A60 (the bed contract, `studio/engine/bed.py`): `python -m studio.engine.bed gapmap <film dir>` writes the gap map

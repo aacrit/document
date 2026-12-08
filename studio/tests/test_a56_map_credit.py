@@ -367,6 +367,8 @@ def _film_with_map(tmp_path, *, stale: bool = False, shot_kind: str = "drawn", *
     s5.update(kind=shot_kind, asset="D-FX1", fill_ok=True, mark="DRAWN")
     s5.pop("fill_exception", None)
     play_path.write_text(json.dumps(play), encoding="utf-8")
+    from conftest import measure
+    measure(film)                              # A59 (R-C7): the map is measured before a release plan
     return film
 
 

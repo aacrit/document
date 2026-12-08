@@ -18,8 +18,15 @@ jobs:
           python-version: "3.12"
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       # The studio venv's versions (studio-test renders the fixture film).
-      - run: python -m pip install numpy==2.5.3 pillow==12.3.0 soundfile==0.14.0 pytest==9.1.1 fonttools==4.66.1
+      # A59: OpenCV (YuNet faces, PP-OCRv3 text) measures the test films' stills; a release render refuses an unmeasured one.
+      - run: python -m pip install numpy==2.5.3 pillow==12.3.0 soundfile==0.14.0 pytest==9.1.1 fonttools==4.66.1 opencv-python-headless==5.0.0.93
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/vision-models
+          key: vision-models-${{ hashFiles('studio/vision-models.json') }}
+      - run: python -m studio.engine.regions fetch --dir "${{ runner.temp }}/vision-models" --only face_detection_yunet_2023mar.onnx text_detection_en_ppocrv3_2023may.onnx
       - run: npm install
       - run: npm run gate
         env:
           DOCUMENT_PYTHON: python
+          DOCUMENT_VISION_MODELS: ${{ runner.temp }}/vision-models

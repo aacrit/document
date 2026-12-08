@@ -84,6 +84,7 @@ from studio.engine import aswas as AW
 from studio.engine import bed as BD
 from studio.engine import bracket as BR
 from studio.engine import cadence as CAD
+from studio.engine import cinematographer as CG
 from studio.engine import clips as CL
 from studio.engine import description as DSC
 from studio.engine import disclosure as DS
@@ -98,6 +99,7 @@ from studio.engine import titles as TS
 from studio.engine import tour as T
 from studio.engine import moves as MV
 from studio.engine import narrator as NR
+from studio.engine import regions as RG
 from studio.engine import tourlint as TL
 from studio.engine import vision as VIS
 from studio.engine import voicing as VO
@@ -299,7 +301,7 @@ MARK_KEY_RETIRED = ("the mark key card is retired from films (A56): the dot is t
 EM_DASH = "—"
 
 _HERE = Path(__file__).resolve().parent
-ENGINE_HASH = hashlib.sha256(b"".join((_HERE / f).read_bytes() for f in ("render.py", "motion.py", "score.py", "overlays.py", "georef.py", "clips.py", "voicing.py", "titles.py", "tour.py", "bracket.py", "moves.py", "disclosure.py", "maps.py"))).hexdigest()[:12]
+ENGINE_HASH = hashlib.sha256(b"".join((_HERE / f).read_bytes() for f in ("render.py", "motion.py", "score.py", "overlays.py", "georef.py", "clips.py", "voicing.py", "titles.py", "tour.py", "bracket.py", "moves.py", "disclosure.py", "maps.py", "cinematographer.py"))).hexdigest()[:12]
 ENGINE_MODEL = {"name": "studio.engine.render", "version": f"{ENGINE_VERSION}+{ENGINE_HASH}"}
 
 
@@ -1205,7 +1207,22 @@ def still_camera(shot: dict, img_size: tuple[int, int], W: int, H: int, *, words
     if camera is not None and shot.get("preset") is not None:
         problems.append("a shot takes a camera path or a preset, not both")
     move = shot.get("_move")
-    if move is not None and camera is None and preset in (TOUR, "HOLD"):
+    ctx = shot.get("_cine_ctx")
+    shot_plan = None
+    if (ctx is not None and camera is None and move is None and preset in (TOUR, "HOLD") and not cover
+            and CG.eligible(shot)):
+        # A59: the content-aware cinematographer (regions x words): a HOLD, or one move with a named motive that
+        # arrives on the word; never a covering pass, never a double-back (engine_cover leaves CINE alone)
+        shot_plan = CG.plan_shot(shot, item, ctx.get("measured"), words or [], size=img_size, dur=dur, t0=t0,
+                                 zmax=zmax, face_cap=min(zmax, T.face_cap_of(persons)), aspect=aspect,
+                                 vl=ctx.get("vl"), last_in_chapter=bool(ctx.get("last")), avoid=avoid)
+        stops = [dict(st) for st in shot_plan["stops"]]
+        macro = "CINE"
+        if no_zoom:
+            z0 = stops[0]["z"]
+            for st in stops:
+                st["z"] = z0
+    elif move is not None and camera is None and preset in (TOUR, "HOLD"):
         stops, macro, why = draw_move(move)
         if stops is None:
             shot["_move_why"] = {"move": move["move"], "reason": why}
@@ -1311,10 +1328,75 @@ def still_camera(shot: dict, img_size: tuple[int, int], W: int, H: int, *, words
             "capped": any(st.get("capped") for st in stops), "subject": subject, "settle_kinds": settle_kinds,
             "rich_macro_why": shot.get("_rich_macro_why"),   # ticket #10 (A54): None unless a rich macro fell back
             "move": shot.get("_move"), "move_why": shot.get("_move_why"), "face_detail": face_detail,
+            "shot_plan": shot_plan,
             "cut_in": (dict(shot["_cut_in"], cuts=tl.get("cuts") or []) if macro == "CUTIN" and shot.get("_cut_in")
                        else None),
             "cine": {"persons": persons, "regions": roi_by_name, "ignored": eff["ignored"], "reframed": reframed,
                      "pulled": pulled, "merged": merged}}
+
+
+def cine_context(lint, journal: Journal, shots: list[dict], stills: list[dict], *, draft: bool) -> dict:
+    """A59 at plan time: each still's measured regions from the cache only (``regions.lookup``; a render never
+    infers), set on the shot (``_cine_ctx``) for ``still_camera``'s cinematographer, with whether it is its
+    chapter's last still (LEAVE). R-C7: a release render fails on any unmeasured still (``still-measured``); a
+    draft, a check render and the contact sheets warn. Returns {lookup, mix}."""
+    items = list({s["_item"]["id"]: s["_item"] for s in stills if s["_item"].get("id")}.values())
+    got = RG.lookup(items)
+    missing = sorted(iid for iid, v in got.items() if v["entry"] is None)
+    lint("still-measured", not missing, unit="stills", stage="motion", severity="warn" if draft else "block",
+         grammar="A59 R-C7", evidence={"unmeasured": missing, "key": RG.required_key(),
+                                       "why": {iid: got[iid]["why"] for iid in missing},
+                                       "fix": None if not missing else
+                                       "python -m studio.engine.regions <film dir> --write (CPU, seconds a still)"})
+    order = list(shots)
+    ids = {id(x) for x in stills}
+    for i, s in enumerate(order):
+        if id(s) not in ids:
+            continue
+        nxt = order[i + 1] if i + 1 < len(order) else None
+        rec = got.get((s.get("_item") or {}).get("id")) or {}
+        e = rec.get("entry")
+        s["_cine_ctx"] = {"measured": e, "vl": rec.get("vl"), "sha256": rec.get("sha256"),
+                          "provenance": (e or {}).get("provenance"),
+                          "last": nxt is None or nxt.get("_part") != s.get("_part") or nxt["kind"] in ("card", "black")}
+    if journal is not None and got:
+        journal.decision("motion", f"A59: {len(got) - len(missing)} of {len(got)} still(s) measured "
+                         f"({RG.required_key()})", "the content-aware camera reads each still's measured regions",
+                         evidence={"unmeasured": missing, "stills": {iid: {"sha256": v["sha256"],
+                                                                           "file": v["file"]}
+                                                                     for iid, v in got.items()}})
+    return {"lookup": got, "mix": []}
+
+
+def camera_grammar(lint, journal: Journal, s: dict, cam: dict, ctx: dict) -> None:
+    """A59 on the drawn path: camera-double-back and camera-legs (blocking: an engine contract), camera-motive and
+    camera-hold on the cinematographer's own plans (blocking), arrive-on-word, shot-size and cine-ask-writer
+    (guidance, A39). The plan and its regions' provenance are journaled."""
+    tl = cam.get("tour")
+    if not tl:
+        return
+    plan = cam.get("shot_plan")
+    authored = cam.get("macro") in ("PATH", "TOUR") or s.get("move") is not None
+    for g in CG.grammar_lints(tl, plan, authored=authored):
+        if g["severity"] == "block":
+            lint(g["rule"], g["ok"], unit=s["id"], stage="motion", grammar=g["grammar"], evidence=g["evidence"])
+        else:
+            journal.lint(g["rule"], g["ok"], stage="motion", unit=s["id"], severity=g["severity"],
+                         grammar=g["grammar"], phase="preflight", evidence=g["evidence"])
+    if plan is None:
+        return
+    flags = CG.mix_flags(tl)
+    plan.update(flags)
+    ctx["mix"].append(plan)
+    c = s.get("_cine_ctx") or {}
+    journal.decision("motion", f"{s['id']}: {plan['size']} {plan['shot']}"
+                     + (f" ({'+'.join(plan['motives'])})" if plan.get("motives") else ""), plan["why"], unit=s["id"],
+                     evidence={"cue": plan.get("cue"), "target": plan.get("target"), "named": plan.get("named"),
+                               "ask_writer": plan.get("ask_writer"), "legs": plan.get("legs"),
+                               "stops": [{k: (round(v, 4) if isinstance(v, float) else v) for k, v in st.items()}
+                                         for st in plan["stops"]],
+                               "regions": {"measured": plan.get("measured"), "sha256": c.get("sha256"),
+                                           "provenance": c.get("provenance"), "found": plan.get("regions")}})
 
 
 def choose_moves(journal: Journal | None, shots: list[dict]) -> list[dict | None]:
@@ -1332,7 +1414,9 @@ def choose_moves(journal: Journal | None, shots: list[dict]) -> list[dict | None
     for s, m in zip(stills, choices):
         s.pop("_move", None)
         s.pop("_move_why", None)
-        if m is None:
+        if m is None or not m.get("authored"):
+            # A59: the cinematographer owns every still with no authored camera or move; the chooser's grammar
+            # table and its variety rule ("never at random", which read as random) are retired for them
             continue
         s["_move"] = m
         if journal is not None:
@@ -3372,6 +3456,14 @@ def build_plan(film: Path, *, W: int, H: int, burn_subtitles: bool, journal: Jou
     VIS.plan_overlay(stills, journal, lint)
     # A43: the cinematography fields against the schema first; a malformed box or list refuses before any camera
     cine_schema_lints(lint, journal, stills, lambda x: T.shot_words(words_src or [], x["start_s"], x["end_s"]))
+    # A59 (R-C8): FILL is not a screenplay word on a still; the cinematographer owns every still with no authored
+    # camera (python -m studio.engine.cinematographer migrate <film> --write drops it)
+    fills = CG.fill_shots(play)
+    lint("screenplay-fill", not fills, unit="screenplay", stage="motion", grammar="A59 R-C8",
+         evidence={"shots": fills, "fix": None if not fills else
+                   "drop preset FILL (python -m studio.engine.cinematographer migrate <film> --write), or write the "
+                   "still's own camera path"})
+    regions_ctx = cine_context(lint, journal, shots, stills, draft=draft or check)
     if lint_fail:
         raise Refused("lint failed: " + "; ".join(lint_fail))
     # A49 (cinematography ticket #4): every lower third's and subtitle cue's on-screen span, read once (the same
@@ -3411,6 +3503,7 @@ def build_plan(film: Path, *, W: int, H: int, burn_subtitles: bool, journal: Jou
             if cam["preset"] == TOUR or cam.get("a41"):
                 sp = tour_lints(lint, journal, s, cam, size, W, H, fps=fps)
                 a49_tour_lints(lint, journal, s, cam, size, fps, sp, text_spans, must_show_rois)
+                camera_grammar(lint, journal, s, cam, regions_ctx)
                 if cam["preset"] == OV.FIND:
                     lint("still-zoom-limit", cam["z_rel_max"] <= cam["scan_zmax"] + 1e-9, unit=s["id"], stage="motion",
                          grammar="7.2, A32", evidence={"preset": OV.FIND, "z_max": round(cam["z_rel_max"], 4),
@@ -3453,6 +3546,10 @@ def build_plan(film: Path, *, W: int, H: int, burn_subtitles: bool, journal: Jou
                 journal.decision("motion", f"{s['id']}: fill_ok: false no longer holds a still whole",
                                  "A41: every still fills 16:9; a still kept whole states fill_exception (only when the "
                                  "softness cap cannot be met)", unit=s["id"])
+    mix = CG.camera_mix(regions_ctx["mix"])
+    journal.lint("camera-mix", mix["ok"], stage="motion", unit="film", severity="warn", grammar="A59 R-C10, A39",
+                 phase="preflight", evidence=dict(mix, fix=None if mix["ok"] else
+                                                  "more stills held or pushed once; fewer flat pans at the fill"))
     # A46 (founder ruling 4): the automatic black floor on archive stills, logged in the ledger overlay; grade-jump.
     # write_overlays false (a preview tool's plan, never a render's) skips writing <ledger>.levels.json beside
     # the film: build_plan never writes into the film folder unless its caller asks it to.
