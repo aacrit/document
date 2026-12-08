@@ -423,11 +423,29 @@ def test_a_hold_whose_frame_holds_everyone_stays_a_hold():
 def test_a_person_taller_than_the_fill_is_tilted_over_never_held_and_never_refused():
     ws = words([("The", 4.0), ("Attorney", 5.5), ("General", 6.0)])
     p = plan(TALL, TALL_FACE, ws, size=(1824, 1226), dur=48.08, shot={"preset": "HOLD"})
-    assert p["truth"] and p["truth"]["now"] == "REVEAL" and p["motives"] == ["REVEAL"]
-    assert "misses person-1" in p["why"]
+    # across the figure (the whole of him is seen), then the camera comes to rest on his face on the word
+    assert p["motives"] == ["REVEAL", "ARRIVE"] and p["target"]["name"] == "person-1"
     assert _people_ok(p, TALL, (1824, 1226), 48.08)["ok"]
     tl = T.build(p["stops"], 48.08, (1824, 1226), ASPECT, 3.0)
     assert not CG.double_backs(tl) and tl["stops"][-1]["y"] < 0.5          # it ends at the face's end (the top)
+    # the name comes before a sweep could finish: the push lands as soon after it as the legs allow, not at the cut
+    assert p["stops"][-1]["t"] < 12.0
+
+
+def test_a_named_face_after_the_sweep_is_arrived_on_at_its_word():
+    p = plan(TALL, TALL_FACE, words([("Then", 18.0), ("Attorney", 20.0)]), size=(1824, 1226), dur=30.0)
+    assert p["motives"] == ["REVEAL", "ARRIVE"] and p["on_word"] is True
+    tl = T.build(p["stops"], 30.0, (1824, 1226), ASPECT, 3.0)
+    assert {g["rule"]: g for g in CG.grammar_lints(tl, p, authored=False)}["arrive-on-word"]["ok"]
+
+
+def test_the_guard_re_plans_a_plan_that_would_hide_someone():
+    bad = {"shot": "HOLD", "motives": [], "motive": None, "legs": 0, "why": "x", "target": None,
+           "stops": [{"t": 0.0, "z": 1.0, "x": 0.5, "y": 0.5, "rest": True}]}
+    p = CG._guard(dict(bad), {"kind": "archive_still"}, TALL, TALL_FACE, size=(1824, 1226), dur=48.08, zmax=3.0,
+                  aspect=ASPECT)
+    assert p["truth"] and p["truth"]["now"] == "REVEAL" and "misses person-1" in p["why"]
+    assert _people_ok(p, TALL, (1824, 1226), 48.08)["ok"]
 
 
 def test_the_guard_never_changes_a_truthful_plan():
@@ -453,7 +471,7 @@ def test_no_free_face_leaves_the_person_unlocated_and_the_whole_picture_is_shown
     assert CG.locate_people(item, m) == (None, [], 1)                        # the face is person-1's own
     p = plan(item, m, words([("June", 3.0)]), size=(800, 480), dur=17.6, shot={"focus": [0.4, 0.4]})
     r = _people_ok(p, item, (800, 480), 17.6)
-    assert r["ok"] and r["whole_shown"] and p["motives"] == ["REVEAL"]
+    assert r["ok"] and r["whole_shown"] and p["motives"][0] == "REVEAL"
 
 
 def test_a_ledger_that_gives_no_count_is_never_guessed_at():
@@ -484,11 +502,11 @@ def test_an_authored_hold_and_focus_that_would_hide_someone_are_re_planned_and_j
     j = J.Journal(film="a59-tall")
     plan_ = build_plan(f, W=W, H=H, burn_subtitles=False, journal=j, voice_lints="off", write_overlays=False)
     s3 = next(s for s in plan_["shots"] if s["id"] == "S3")
-    assert s3["_cam"]["shot_plan"]["truth"]["now"] in ("HOLD", "REVEAL")
+    sp = s3["_cam"]["shot_plan"]
+    assert sp["motives"][:1] == ["REVEAL"] or (sp["truth"] or {}).get("now") in ("HOLD", "REVEAL")
     evs = J.read(j.path)
     assert [e["status"] for e in evs if e.get("rule") == "tour-people" and e.get("unit") == "S3"] == ["pass"]
-    assert any(e["kind"] == "decision" and e.get("unit") == "S3" and "re-planned for A7" in e.get("what", "")
-               for e in evs)
+    assert any(e["kind"] == "decision" and e.get("unit") == "S3" and "REVEAL" in e.get("what", "") for e in evs)
 
 
 def test_an_authored_camera_path_that_hides_someone_is_refused_with_its_fix(film, tmp_path):
@@ -497,3 +515,89 @@ def test_an_authored_camera_path_that_hides_someone_is_refused_with_its_fix(film
     _tall_on_s3(f, camera=[{"t": 0, "x": 0.5, "y": 0.5, "z": 1.2}])
     with pytest.raises(Refused, match=r"tour-people \(S3\).*never re-planned"):
         _plan(f)
+
+
+# --------------------------------------------------------------------------
+# A59 camera mix (CoS 2026-12-07): the three films' real planner inputs as a regression fixture
+# --------------------------------------------------------------------------
+
+MIX_FIXTURE = Path(__file__).resolve().parent / "fixture" / "a59-camera-mix.json"
+
+
+def _replay(film_key):
+    doc = json.loads(MIX_FIXTURE.read_text(encoding="utf-8"))
+    out = []
+    for row in doc["films"][film_key]["stills"]:
+        ws, seen = [], {}
+        for w, t, e, line, m in row["words"]:
+            i = seen.get(line, 0)
+            seen[line] = i + 1
+            ws.append({"w": w, "n": T.norm_word(w), "i": i, "t": t, "e": e, "line": line, "m": bool(m),
+                       "kind": "narration"})
+        item = dict(row["item"])
+        new, _, _ = CG.locate_people(item, row["measured"])
+        if new is not None:
+            item["people"] = new
+        kw = dict(row["kw"], size=tuple(row["kw"]["size"]))
+        p = CG.plan_shot(dict(row["shot"]), item, row["measured"], ws, **kw)
+        tl = T.build(p["stops"], kw["dur"], kw["size"], ASPECT, kw["zmax"])
+        p.update(CG.mix_flags(tl, p))
+        out.append((row, item, p, tl))
+    return out
+
+
+@pytest.mark.parametrize("film_key", ["nv", "rw", "nfa"])
+def test_the_three_films_land_inside_the_camera_mix_guide(film_key):
+    """Before: flat pans 0.26 to 0.60 and whole-to-whole 0.43 to 0.67 (a flat sweep wherever an unlocated person
+    needed the whole picture). Now: across, then a rest on the face, text or detail."""
+    plans = _replay(film_key)
+    mix = CG.camera_mix([p for _, _, p, _ in plans])
+    assert mix["ok"], mix
+    assert mix["flat_pans"] <= 0.2 and mix["whole_whole"] <= 0.1 and mix["hold_or_push"] >= 0.25
+    assert mix["exempt"] <= 0.15 * (mix["stills"] + mix["exempt"])      # the law's flat pans stay few
+
+
+@pytest.mark.parametrize("film_key", ["nv", "rw", "nfa"])
+def test_every_replanned_still_stays_truthful_and_lawful(film_key):
+    for row, item, p, tl in _replay(film_key):
+        folk = T.people_of(item, kind=row["shot"].get("kind", "archive_still"))
+        assert T.people_check(T.windows_of(tl), folk, tuple(row["kw"]["size"]))["ok"], row["shot"]["id"]
+        lints = {g["rule"]: g for g in CG.grammar_lints(tl, p, authored=False)}
+        for rule in ("camera-double-back", "camera-legs", "camera-motive"):
+            assert lints[rule]["ok"], (row["shot"]["id"], rule, lints[rule]["evidence"])
+        if p.get("exempt"):
+            assert p["motives"] == ["REVEAL"]
+
+
+def test_a_hold_is_a_rest_and_never_whole_to_whole():
+    p = plan(measured=PLANE, ws=words([("morning", 1.0)]))
+    f = CG.mix_flags(tl_of(p), p)
+    assert p["shot"] == "HOLD" and not f["whole_whole"] and not f["flat_pan"]
+
+
+def test_a_sweep_the_whole_picture_needs_comes_to_rest_on_the_face():
+    item = {"people": [{"name": "a", "x": 0.4, "y": 0.1, "w": 0.2, "h": 0.25}, {"name": "unlocated-1"}]}
+    m = {"faces": [{"x": 0.45, "y": 0.12, "w": 0.06, "h": 0.08, "score": 0.9}], "text": [], "objects": [],
+         "saliency": {"x": 0, "y": 0, "w": 1, "h": 1, "concentration": 0.0, "peaks": []}}
+    p = plan(item, m, size=(1600, 1200), dur=12.0)
+    assert p["motives"] == ["REVEAL", "ARRIVE"] and p["stops"][-1]["z"] >= CG.PUSH_MIN_Z
+    tl = tl_of(p, size=(1600, 1200), dur=12.0)
+    r = T.people_check(T.windows_of(tl), T.people_of(dict(item, id="X")), (1600, 1200))
+    assert r["ok"] and r["whole_shown"]                               # the whole picture is still seen (A7)
+    assert not CG.double_backs(tl) and not CG.mix_flags(tl, p)["whole_whole"]
+
+
+def test_a_no_zoom_still_keeps_its_flat_pan_and_is_exempt():
+    item = {"people": [{"name": "unlocated-1"}], "no_zoom": True}
+    m = {"faces": [{"x": 0.45, "y": 0.12, "w": 0.06, "h": 0.08, "score": 0.9}], "text": [], "objects": [],
+         "saliency": {"x": 0, "y": 0, "w": 1, "h": 1, "concentration": 0.0, "peaks": []}}
+    p = plan(item, m, size=(1600, 1200), dur=12.0)
+    assert p["motives"] == ["REVEAL"] and all(abs(st["z"] - 1.0) < 1e-9 for st in p["stops"])
+    assert p["exempt"] and "no_zoom" in p["exempt"]
+    assert CG.camera_mix([p])["exempt"] == 1
+
+
+def test_a_short_shot_pushes_less_deep_rather_than_not_at_all():
+    st, how = CG.reveal_arrive_stops((1444, 1487), ASPECT, 8.0, (0.39, 0.09, 0.63, 0.33), 2.26, record=False,
+                                     kind="object")
+    assert st is not None and CG.PUSH_MIN_Z <= st[-1]["z"] < 2.26 and st[-1]["t"] <= 8.0
