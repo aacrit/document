@@ -7715,12 +7715,31 @@ def build_mix(plan: dict, film: Path, journal: Journal, *, draft: bool = False,
         if auto["reperform"]:
             journal.human("assembly", f"A60: {len(auto['reperform'])} span(s) need more than {BD.LIFT_MAX_DB:g} dB: "
                           "re-perform them louder (A58 --dynamics); the lints say which", reperform=auto["reperform"][:30])
+        # A60 (4): the bed's broadband level is judged before the carve; the carve then thins the intelligibility band
+        # under each spoken line, just enough for the phone-check (bed.carve), on music and ambience, mid and side
+        if stems is not None:
+            a60.update(music=BD.grids(music * duck), room=BD.grids(music * duck + amb))
+        cv = BD.carve(voice, music * duck + amb, spans, len(music) / AUDIO_RATE)
+        music, amb = BD.apply_carve(music, cv["curve"], cv["shape"]), BD.apply_carve(amb, cv["curve"], cv["shape"])
+        if stereo:
+            s_music = BD.apply_carve(s_music, cv["curve"], cv["shape"])
+            s_amb = BD.apply_carve(s_amb, cv["curve"], cv["shape"])
+        rec = BD.carve_record(cv)
+        a60["carve"] = rec
+        journal.decision("assembly", f"A60: the dialogue carve under {rec['carved']} of {rec['lines']} lines, deepest "
+                         f"{rec['deepest_db']:g} dB", "A60 (4): the intelligibility band of the music and ambience cut "
+                         "under speech by just enough for the phone-check, at most "
+                         f"{BD.CARVE_MAX_DB:g} dB, linked across L and R; lows and highs untouched", unit="music",
+                         evidence=rec)
+        if rec["capped"]:
+            journal.human("assembly", f"A60: {rec['capped']} line(s) need more than the carve's {BD.CARVE_MAX_DB:g} dB: "
+                          "thin the score in the voice band there (phone-check says where)",
+                          capped=[d for d in rec["spans"] if d["capped"]][:30])
     else:
         duck = duck_gain(voice, spans=spans, hold_s=float(std["duck_hold_s"]))
     if stems is not None:
         if a60 is not None:
-            stems["a60"] = dict(a60, music=BD.grids(music * duck), room=BD.grids(music * duck + amb),
-                                own_sound=own_sound)
+            stems["a60"] = dict(a60, own_sound=own_sound)
         g = int(round(SC.DUCK_GRID_S * AUDIO_RATE))
         m = len(voice) // g
         stems.update(voice_grid=np.abs(voice[: m * g]).reshape(m, g).max(axis=1) > DUCK_VOICE_THRESHOLD,

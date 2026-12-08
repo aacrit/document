@@ -651,6 +651,173 @@ def auto_silences(shots: list[dict], moments, fps: float, *, card_kind=None) -> 
 
 
 # --------------------------------------------------------------------------
+# A60 (4) the dialogue carve (CoS 2026-12-07, after The Next Village's remix failed the phone-check: the -35 bed
+# masked the words on a small speaker in 1,416 of 2,349 windows). A sidechain dynamic EQ on the music and ambience
+# buses, linked across L and R, active only under speech: the intelligibility band (about 1 to 5 kHz, shaped to the
+# voice's own spectrum) is cut by just enough for the phone-check, at most CARVE_MAX_DB; the lows and highs are
+# untouched, so the bed keeps its body and presence. bed-under-speech is judged on the broadband bed before the carve.
+# --------------------------------------------------------------------------
+
+CARVE_LO_HZ = 1000.0                # the band's lower edge, 12 dB an octave under it
+CARVE_HI_HZ = 5000.0                # its upper edge, 24 dB an octave over it (the highs keep their air)
+CARVE_MAX_DB = 9.0                  # the deepest cut, where the shape is 1
+CARVE_STEP_DB = 0.25                # the depth is searched on this grid
+CARVE_SAFETY_DB = 0.5               # aimed this far over the phone-check's 15 dB
+CARVE_ATTACK_S = 0.03               # keyed from the voice: in over 30 ms before a line's first word,
+CARVE_RELEASE_S = 0.25              # ... out over 250 ms after its last
+CARVE_GRID_S = 0.01
+CARVE_FLOOR_W = 0.5                 # the band is cut at least half as deep (linear depth) as at the voice's strongest
+
+
+def carve_shape(voice: np.ndarray, spans, *, max_s: float = 120.0) -> dict:
+    """The carve's shape: the band (CARVE_LO_HZ to CARVE_HI_HZ, a second-order lower and a fourth-order upper edge) weighted by the voice's own
+    long-term spectrum over its spoken spans (at most ``max_s`` of it, smoothed over a third of an octave), so the
+    cut is deepest where the words are: w(f) = band(f) x (CARVE_FLOOR_W + (1 - CARVE_FLOOR_W) x S(f) / max S in the
+    band). Returns {f, w, peak_hz, measured_s}."""
+    nfft, hop = 8192, 4096
+    f = np.fft.rfftfreq(nfft, 1.0 / RATE)
+    win = np.hanning(nfft)
+    acc = np.zeros(len(f))
+    frames, budget = 0, int(max_s * RATE)
+    for a, b in spans or []:
+        i0, i1 = max(0, int(a * RATE)), min(len(voice), int(b * RATE))
+        for s in range(i0, i1 - nfft + 1, hop):
+            if budget <= 0:
+                break
+            acc += np.abs(np.fft.rfft(voice[s: s + nfft] * win)) ** 2
+            frames += 1
+            budget -= hop
+    band = SC.butter_mag(f, CARVE_LO_HZ, 2, "high") * SC.butter_mag(f, CARVE_HI_HZ, 4, "low")
+    if frames == 0 or acc.max() <= 0:
+        return {"f": f, "w": band, "peak_hz": None, "measured_s": 0.0}
+    k = np.maximum(1, (f * (2 ** (1 / 6) - 2 ** (-1 / 6)) / (RATE / nfft)).astype(int))   # a third of an octave
+    c = np.concatenate(([0.0], np.cumsum(acc)))
+    idx = np.arange(len(f))
+    lo, hi = np.maximum(0, idx - k // 2), np.minimum(len(f), idx + k // 2 + 1)
+    sm = (c[hi] - c[lo]) / (hi - lo)
+    inb = (f >= CARVE_LO_HZ) & (f <= CARVE_HI_HZ)
+    rel = sm / max(float(sm[inb].max()), 1e-30)
+    w = band * (CARVE_FLOOR_W + (1 - CARVE_FLOOR_W) * np.clip(rel, 0.0, 1.0))
+    return {"f": f, "w": w, "peak_hz": round(float(f[inb][np.argmax(sm[inb])]), 1),
+            "measured_s": round(frames * hop / RATE, 1)}
+
+
+def _wmag(shape):
+    F, W = shape["f"], shape["w"]
+    return lambda f: np.interp(f, F, W, left=0.0, right=0.0)
+
+
+def carve_depths(voice: np.ndarray, bg: np.ndarray, spans, shape: dict) -> list[dict]:
+    """The carve's depth for each spoken line (``spans``: each line's first to last word), as the phone-check judges
+    it (score.phone_check's windows and speech gate; ``bg`` the music and ambience as heard): the shallowest cut on a
+    CARVE_STEP_DB grid, down to CARVE_MAX_DB, that brings every speech window of the line to the phone-check's margin
+    plus CARVE_SAFETY_DB. A line that meets it uncut gets 0; one that needs more than the cap gets the cap
+    (``capped``: the music director thins the score in the voice band there). One depth per line, so the bed holds
+    still while a line is spoken. Returns [{start_s, end_s, gain_db, min_margin_before_db, min_margin_after_db,
+    windows, capped}]."""
+    lo, hi = SC.VOICE_BAND_HZ
+    win, hop = int(SC.PHONE_WINDOW_S * RATE), int(SC.PHONE_WINDOW_HOP_S * RATE)
+    wmag = _wmag(shape)
+    grid = -np.arange(0.0, CARVE_MAX_DB + 1e-9, CARVE_STEP_DB)
+    cc = 1.0 - 10 ** (grid / 20)
+    need = SC.PHONE_VOICE_MARGIN_DB + CARVE_SAFETY_DB
+
+    def pb(f):
+        return SC.phone_mag(f) * ((f >= lo) & (f <= hi))
+
+    out = []
+    for a, b in spans or []:
+        i0, i1 = max(0, int(round(a * RATE))), min(len(voice), int(round(b * RATE)))
+        if i1 - i0 < RATE // 10:
+            continue
+        p0, p1 = max(0, i0 - RATE // 4), min(len(voice), i1 + RATE // 4)
+        v = SC._filtered(voice[p0:p1], pb)[i0 - p0: i1 - p0].astype(np.float64)
+        A = SC._filtered(bg[p0:p1], pb)[i0 - p0: i1 - p0].astype(np.float64)
+        B = SC._filtered(bg[p0:p1], lambda f: pb(f) * wmag(f))[i0 - p0: i1 - p0].astype(np.float64)
+        starts = list(range(0, max(1, len(v) - win + 1), hop)) if len(v) >= win else [0]
+        pv = np.array([np.mean(v[s: s + win] ** 2) for s in starts])
+        if not len(pv) or pv.max() <= 0:
+            continue
+        sp = pv >= np.mean(pv) * 10 ** (-SC.PHONE_SPEECH_DB / 10)
+        a2 = np.array([np.mean(A[s: s + win] ** 2) for s in starts])[sp]
+        ab = np.array([np.mean(A[s: s + win] * B[s: s + win]) for s in starts])[sp]
+        b2 = np.array([np.mean(B[s: s + win] ** 2) for s in starts])[sp]
+        P = np.maximum(a2[None, :] - 2 * cc[:, None] * ab[None, :] + (cc ** 2)[:, None] * b2[None, :], 1e-30)
+        mins = np.min(np.minimum(10 * np.log10(np.maximum(pv[sp], 1e-30)[None, :] / P), 99.0), axis=1)
+        okk = np.flatnonzero(mins >= need - 1e-9)
+        k = int(okk[0]) if len(okk) else len(grid) - 1
+        out.append({"start_s": round(float(a), 3), "end_s": round(float(b), 3), "gain_db": float(grid[k]),
+                    "min_margin_before_db": round(float(mins[0]), 1), "min_margin_after_db": round(float(mins[k]), 1),
+                    "windows": int(sp.sum()), "capped": not len(okk)})
+    return out
+
+
+def carve_curve(depths: list[dict], duration_s: float, *, grid_s: float = CARVE_GRID_S) -> np.ndarray:
+    """The carve's depth over time (dB; 0 is no cut) on ``grid_s``: each line's depth from its first word to its
+    last, eased in over CARVE_ATTACK_S before it and out over CARVE_RELEASE_S after (sine in-out); where two lines'
+    ramps meet, the deeper cut wins."""
+    n = int(math.ceil(duration_s / grid_s)) + 1
+    t = np.arange(n) * grid_s
+    g = np.zeros(n)
+    for d in depths:
+        if d["gain_db"] >= 0:
+            continue
+        a, b = d["start_s"], d["end_s"]
+        u = np.zeros(n)
+        u[(t >= a) & (t <= b)] = 1.0
+        pre = (t >= a - CARVE_ATTACK_S) & (t < a)
+        u[pre] = 0.5 - 0.5 * np.cos(np.pi * (t[pre] - (a - CARVE_ATTACK_S)) / CARVE_ATTACK_S)
+        post = (t > b) & (t <= b + CARVE_RELEASE_S)
+        u[post] = 0.5 + 0.5 * np.cos(np.pi * (t[post] - b) / CARVE_RELEASE_S)
+        g = np.minimum(g, d["gain_db"] * u)
+    return g.astype(np.float32)
+
+
+def apply_carve(x: np.ndarray, curve: np.ndarray, shape: dict, *, grid_s: float = CARVE_GRID_S,
+                block_s: float = 87.0) -> np.ndarray:
+    """``x`` with the carve: x - c(t) W(x), W the shape's zero-phase filter and c(t) = 1 - 10^(depth/20), so at
+    depth 0 the signal is untouched sample for sample and at full depth the band falls by the depth where the shape
+    is 1 (less where it is less). Filtered in blocks with 0.5 s of context; a block with no cut is copied. The same
+    curve on a bus's mid and side links it across L and R."""
+    x = np.asarray(x, np.float32)
+    out = x.copy()
+    if not len(x) or not np.any(np.asarray(curve) < -1e-6):
+        return out
+    wmag = _wmag(shape)
+    tg = np.arange(len(curve)) * grid_s
+    blk, ctx = int(block_s * RATE), RATE // 2
+    for a in range(0, len(x), blk):
+        b = min(len(x), a + blk)
+        ts = np.arange(a, b, dtype=np.float64) / RATE
+        c = 1.0 - 10 ** (np.interp(ts, tg, curve, right=0.0) / 20)
+        if not np.any(c > 1e-6):
+            continue
+        lo, hi = max(0, a - ctx), min(len(x), b + ctx)
+        y = SC._filtered(x[lo:hi], wmag)[a - lo: b - lo]
+        out[a:b] = (x[a:b] - c * y).astype(np.float32)
+    return out
+
+
+def carve(voice: np.ndarray, bg: np.ndarray, spans, duration_s: float) -> dict:
+    """The dialogue carve for a mix: its shape (from ``voice``), each line's depth against ``bg`` (the music as
+    automated plus the ambience, as heard) and the curve. Apply it with apply_carve to the music and the ambience,
+    mid and side alike."""
+    shape = carve_shape(voice, spans)
+    depths = carve_depths(voice, bg, spans, shape)
+    return {"shape": shape, "depths": depths, "curve": carve_curve(depths, duration_s)}
+
+
+def carve_record(cv: dict) -> dict:
+    """What the journal keeps of a carve: its settings, its summary and every line's depth."""
+    d = cv["depths"]
+    return {"band_hz": [CARVE_LO_HZ, CARVE_HI_HZ], "max_db": CARVE_MAX_DB, "attack_s": CARVE_ATTACK_S,
+            "release_s": CARVE_RELEASE_S, "voice_peak_hz": cv["shape"]["peak_hz"],
+            "measured_s": cv["shape"]["measured_s"], "lines": len(d),
+            "carved": sum(1 for x in d if x["gain_db"] < 0), "capped": sum(1 for x in d if x["capped"]),
+            "deepest_db": min([x["gain_db"] for x in d] + [0.0]), "spans": d}
+
+
+# --------------------------------------------------------------------------
 # The command line
 # --------------------------------------------------------------------------
 
