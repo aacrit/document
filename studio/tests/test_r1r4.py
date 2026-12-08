@@ -580,21 +580,17 @@ def test_review_offline_counts_archival_spans_as_voice(tmp_path):
 
 def test_review_a_scored_bed_never_touches_the_voices(tmp_path, monkeypatch):
     """Voice audio and the placed lines are bit-identical with and without a scored bed, in pass 1 and after a forced
-    E14 pass 2 (A29 changes only the music and its duck)."""
+    E14 pass 2 (A29 and A60 change only the music and its duck or automation). Pass 1's voice bus is read from
+    --stems' capture (A60 has no duck_gain call to intercept)."""
     def run(film, force):
         seen = {}
-        real_duck, real_mix_at = R.duck_gain, R._mix_at
-
-        def duck(voice, *a, **k):
-            seen.setdefault("voice", voice.copy())
-            return real_duck(voice, *a, **k)
+        real_mix_at = R._mix_at
 
         def mix_at(*a, **k):
             mix, got = real_mix_at(*a, **k)
             seen["pass2"] = {i: (g["x"].copy(), g["db"]) for i, g in got.items()}
             return mix, got
         with monkeypatch.context() as mp:
-            mp.setattr(R, "duck_gain", duck)
             mp.setattr(R, "_mix_at", mix_at)
             if force:
                 mp.setattr(R, "_master_overreach", lambda mix, tp, work: (["forced by the test"], None))
@@ -602,7 +598,9 @@ def test_review_a_scored_bed_never_touches_the_voices(tmp_path, monkeypatch):
             plan, j = _plan(film, f"bit-{force}")
             work = tmp_path / f"w-{force}-{film.parent.name}"
             work.mkdir(parents=True, exist_ok=True)
-            _, placed = R.build_mix(plan, film, j, work=work)
+            bus: dict = {}
+            _, placed = R.build_mix(plan, film, j, work=work, bus_capture=bus)
+            seen["voice"] = bus["voice"].copy()            # the voice bus of the pass that made the mix
         return seen, placed["lines"]
 
     plain = make_film(tmp_path / "p" / "film")

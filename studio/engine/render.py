@@ -81,6 +81,7 @@ import numpy as np
 from PIL import Image
 
 from studio.engine import aswas as AW
+from studio.engine import bed as BD
 from studio.engine import bracket as BR
 from studio.engine import cadence as CAD
 from studio.engine import clips as CL
@@ -100,6 +101,7 @@ from studio.engine import narrator as NR
 from studio.engine import tourlint as TL
 from studio.engine import vision as VIS
 from studio.engine import voicing as VO
+from studio.engine import voicescope as VS
 from studio.engine.journal import Journal, sha256_file
 
 ENGINE_VERSION = "0.1.0"
@@ -3113,6 +3115,13 @@ def build_plan(film: Path, *, W: int, H: int, burn_subtitles: bool, journal: Jou
         lint("narrator-disclosed", not disc, unit="narrator", grammar="A56, A57",
              evidence={"class": NR.voice_class(nv_declared), "credit": nv_declared.get("credit"),
                        "credits": NR.CREDITS, "problems": disc})
+    # 6.2 refined (founder ruling 2026-12-07): the narrator's timbre never reads a quote, and no voice of the founder's
+    # ever does (voicescope.py). A truth lint: it blocks a draft as it blocks a final render.
+    scope = VS.scope_problems(play)
+    lint("voice-scope", not scope, unit="cast", grammar="6.2 refined",
+         evidence={"problems": scope[:30], "count": len(scope), "quote_kinds": list(VS.QUOTE_KINDS),
+                   "fix": None if not scope else "cast a reader's computer voice for the speaker; the narrator, and the "
+                                                 "founder's own timbre, never read a quote"})
     # A38 refined (R13): each reader voice's EQ, the house table's (measured per voice), the film's own, or off
     reader_eq, reader_eq_how, reader_eq_table = reader_eq_plan(lint, journal, film, play)
     # A29 (R1): the house score standard, with what the film sets of it inside GRAMMAR's bounds
@@ -3801,6 +3810,30 @@ def build_plan(film: Path, *, W: int, H: int, burn_subtitles: bool, journal: Jou
     for x in list(cues) + list(play.get("moments", [])):
         if x.get("silence") == "intended":
             silences.append((float(x["start_s"]), float(x["end_s"])))
+    # A60 (5): silence only where declared, with its why (silence-declared); 8.2's silences (a record-is-silent card,
+    # an account of violence marked violence: true) are declared by the engine, why "rule 8.2"
+    declared = []
+    for s in shots:
+        if s.get("silence") == "intended":
+            declared.append({"start_s": s["f0"] / fps, "end_s": s["f1"] / fps, "why": s.get("why"), "unit": s["id"]})
+    for part in play["parts"]:
+        own = [s for s in shots if s["_part"] == part["id"]]
+        if part.get("silence") == "intended" and own:
+            declared.append({"start_s": own[0]["f0"] / fps, "end_s": own[-1]["f1"] / fps, "why": part.get("why"),
+                             "unit": part["id"]})
+    for x in list(cues) + list(play.get("moments", [])):
+        if x.get("silence") == "intended":
+            declared.append({"start_s": float(x["start_s"]), "end_s": float(x["end_s"]), "why": x.get("why"),
+                             "unit": x.get("id")})
+    auto_8_2 = BD.auto_silences(shots, play.get("moments", []), fps, card_kind=card_kind)
+    declared += auto_8_2
+    silences += [(d["start_s"], d["end_s"]) for d in auto_8_2]
+    sound_contract = BD.CONTRACT if any(c.get("kind") == "music" for c in cues) else None
+    if sound_contract:
+        decl = BD.declaration_problems(play)
+        lint("silence-declared", not decl, unit="silences", grammar="A60 (5)", severity="warn" if draft else "block",
+             evidence={"problems": decl[:30], "count": len(decl), "declared": len(declared), "auto_8_2": auto_8_2,
+                       "fix": None if not decl else "every silence: intended states its why, and ends after it starts"})
     # A40: the series titles, a pre-rendered master played as it is after the cold open (studio/engine/titles.py)
     titles = TS.plan_lints(lint, journal, play, shots, assets, lines=lines, texts=texts, cues=cues, vl=vl, silences=silences,
                            fps=fps, draft=draft)
@@ -3840,6 +3873,10 @@ def build_plan(film: Path, *, W: int, H: int, burn_subtitles: bool, journal: Jou
         "cadence": {k: cadence[k] for k in ("name", "from", "tally", "conformed", "titles")},
         "shots": shots, "assets": {k: {kk: vv for kk, vv in v.items()} for k, v in assets.items()},
         "lines": lines, "cues": cues, "speakers": speakers, "narrator_voice": narrator_voice(play), "silences": sorted(silences),
+        # A60: the bed contract binds every scored film; its declared silences carry their why (8.2's are the engine's)
+        "sound_contract": sound_contract, "silences_declared": sorted(declared, key=lambda d: d["start_s"]),
+        # 6.2 refined (2026-12-07): each reading line's credit state (computer, converted, archival)
+        "read_kinds": VS.read_kinds(play),
         # RH-11: a human narrator's timing manifest (durations, extents, word times, hashes; never audio) and its
         # session's cleanup (the founder's ruling of 2026-12-04: spectral subtraction, or none on a quiet room)
         "human_timing": human_timing(play, film), "human_session": human_session(human_timing(play, film)),
@@ -6776,6 +6813,11 @@ SOUND_LINTS: dict[str, dict] = {
     "mono-fold": {"class": "needs full mix", "why": "A58, the stereo programme's parts and the score's sections as placed"},
     "dialogue-centre": {"class": "needs full mix", "why": "A58, the programme's balance over the speech as placed"},
     "score-stereo": {"class": "needs full mix", "why": "A58 (a warning), how each placed cue was read: stereo or centred"},
+    "bed-contract checks": {"class": "needs full mix", "why": "A60: bed.checks on the music as automated and played "
+                                                              "(stems), every rule it returns"},
+    "a60-unscored": {"class": "needs full mix", "why": "A60 (a warning), whether any music sounds in the mix"},
+    "remix-master": {"class": "needs full mix", "why": "A60 --remix, the master's frames against the plan's"},
+    "master-format": {"class": "needs full mix", "why": "7.5, A58, A60 --remix: the remuxed master's frames and channels"},
 }
 
 TAKE_LINT_MODES = ("run", "off")
@@ -7535,15 +7577,38 @@ def build_mix(plan: dict, film: Path, journal: Journal, *, draft: bool = False,
         raise Refused(f"archival-sound-edge (A36): the reel's sound stops in one step: {'; '.join(edge_off)}")
     del arch, segs, by_seg
     spans = [(ln["speech_from_s"], ln["speech_to_s"]) for ln in placed["lines"] if ln.get("speech_from_s") is not None]
-    duck = duck_gain(voice, spans=spans, hold_s=float(std["duck_hold_s"]))
+    own_sound = ([(s["f0"] / fps_of(plan), s["f1"] / fps_of(plan)) for s in plan["shots"] if s["id"] in placed["clips"]]
+                 # A40 standalone audio: the title's own sound is present sound, to the cut out of its lockup card
+                 + [(t["at_s"], t["end_s"]) for t in placed["titles"] if not t["silent"]])
+    a60 = None
+    if plan.get("sound_contract") == BD.CONTRACT and np.any(music):
+        # A60: the bed contract. One level-automation curve replaces the 9 dB duck: steady under speech, rising in the
+        # gaps, a door at each transition, measured on the score as performed (bed.automate)
+        gmap = a60_gap_map(plan, spans, sources=own_sound)
+        auto = BD.automate(BD.grids(music)["kp"], gmap)
+        duck = BD.gain_at_rate(auto, len(music))
+        a60 = {"gmap": gmap, "auto": auto}
+        journal.decision("assembly", f"A60: the music's level automation over {len(gmap)} segments",
+                         "A60: the bed under speech at -35 LUFS, -28 in the gaps, the doors at -26; lifted at most "
+                         f"{BD.LIFT_MAX_DB:g} dB, a span short by more is returned for re-performance", unit="music",
+                         evidence={"segments": [{k: s.get(k) for k in ("start_s", "end_s", "cls", "chapter", "raw_lufs",
+                                                                       "gain_db", "need_db")} for s in auto["segments"]],
+                                   "reperform": auto["reperform"]})
+        if auto["reperform"]:
+            journal.human("assembly", f"A60: {len(auto['reperform'])} span(s) need more than {BD.LIFT_MAX_DB:g} dB: "
+                          "re-perform them louder (A58 --dynamics); the lints say which", reperform=auto["reperform"][:30])
+    else:
+        duck = duck_gain(voice, spans=spans, hold_s=float(std["duck_hold_s"]))
     if stems is not None:
+        if a60 is not None:
+            stems["a60"] = dict(a60, music=BD.grids(music * duck), room=BD.grids(music * duck + amb),
+                                own_sound=own_sound)
         g = int(round(SC.DUCK_GRID_S * AUDIO_RATE))
         m = len(voice) // g
         stems.update(voice_grid=np.abs(voice[: m * g]).reshape(m, g).max(axis=1) > DUCK_VOICE_THRESHOLD,
                      duck_grid=duck[: m * g].reshape(m, g).mean(axis=1), spans=spans,
                      own_sound=[(s["f0"] / fps_of(plan), s["f1"] / fps_of(plan)) for s in plan["shots"] if s["id"] in placed["clips"]]
                      + [(ln["at_s"], ln["at_s"] + ln["dur_s"]) for ln in placed["lines"] if ln["kind"] == "archival"]
-                     # A40 standalone audio: the title's own sound is present sound, to the cut out of its lockup card
                      + [(t["at_s"], t["end_s"]) for t in placed["titles"] if not t["silent"]])
         k = int(round(SC.HOP_S / SC.DUCK_GRID_S))
         stems["duck100"] = stems["duck_grid"][: m // k * k].reshape(-1, k).mean(axis=1)
@@ -9385,6 +9450,101 @@ def sound_lints(journal: Journal, plan: dict, mix: np.ndarray, placed: dict, *, 
     return out
 
 
+def remux_master(master: Path, mix: Path, dest: Path, plan: dict, journal: Journal) -> dict:
+    """A60 remix: ``mix`` (the levelled stereo programme) put on ``master``'s picture, copied stream for stream (no
+    frame decoded or encoded), as AAC stereo 48 kHz at the house rate, to ``dest``. The master must carry the plan's
+    frame count at its rate, else the sound would drift from the picture, and the result is checked the same way
+    (master-format). Returns {frames, audio_channels}."""
+    pr = probe_video(master)
+    frames = count_frames(master)
+    ok_in = frames == plan["frames"] and CAD.probe_rate(pr.get("r_frame_rate")) == master_rate_of(plan)
+    journal.lint("remix-master", ok_in, stage="assembly", grammar="A60", phase="preflight",
+                 evidence={"master": str(master), "frames": frames, "expected_frames": plan["frames"],
+                           "r_frame_rate": pr.get("r_frame_rate"), "expected_rate": CAD.rate_str(master_rate_of(plan))})
+    if not ok_in:
+        raise Refused(f"--remix: {master} has {frames} frames at {pr.get('r_frame_rate')}; the screenplay plans "
+                      f"{plan['frames']} at {CAD.rate_str(master_rate_of(plan))} (re-render the picture, or remix the "
+                      "screenplay it was rendered from)")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [ffmpeg(), "-v", "error", "-y", "-i", str(master), "-i", str(mix), "-map", "0:v:0", "-map", "1:a:0",
+           "-c:v", "copy", "-c:a", "aac", "-b:a", f"{MASTER_AUDIO_KBPS}k", "-ac", "2", "-ar", str(AUDIO_RATE),
+           "-t", f"{plan['duration_s']:.6f}", "-movflags", "+faststart", str(dest)]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode:
+        raise EncodeError(f"remix remux failed: {r.stderr[-800:]}")
+    got = count_frames(dest)
+    ch = TS.audio_channels(ffprobe(), str(dest))
+    ok = got == plan["frames"] and ch == 2
+    journal.lint("master-format", ok, stage="assembly", grammar="7.5, A58, A60", phase="post-render",
+                 evidence={"frames": got, "expected_frames": plan["frames"], "audio_channels": ch,
+                           "expected_audio_channels": 2, "remix_of": str(master), "command": cmd[1:]})
+    if not ok:
+        raise Refused(f"--remix: the remuxed master has {got} frames and {ch} audio channels; expected {plan['frames']} and 2")
+    journal.artifact("assembly", dest, role="master-remix")
+    return {"frames": got, "audio_channels": ch}
+
+
+def a60_chapters(plan: dict) -> list[dict]:
+    """A60 (4): the sections coverage is judged on: each part of the film by its shots' frames (stereo_sections)."""
+    return stereo_sections(plan)
+
+
+def a60_gap_map(plan: dict, spans, *, sources=None) -> list[dict]:
+    """A60: the film's gap map (bed.gap_map) from its plan: the voice's spoken spans (``spans``), a source's own
+    sound (``sources``; from the plan's clips with their own sound and the series titles when None), its declared
+    silences (the screenplay's and 8.2's), every transition, sting or outro and every featured cue (a take's spans
+    by role, or the cues), and its parts as chapters."""
+    fps = fps_of(plan)
+    if sources is None:
+        sources = [(s["f0"] / fps, s["f1"] / fps) for s in plan["shots"]
+                   if TS.is_title(s) or (s["kind"] == "archive_video" and (s.get("sound") or {}).get("mode", "own") == "own")]
+    doors, featured = [], []
+    for c in plan.get("cues") or []:
+        if c.get("kind") != "music" or c.get("silence") == "intended":
+            continue
+        role = SC.cue_role(c)
+        if role == "take":
+            for sp in (c.get("_take") or {}).get("spans") or []:
+                r = "motif" if sp.get("house_motif") else sp.get("role")
+                if r in ("transition", "outro"):
+                    doors.append((float(sp["start_s"]), float(sp["end_s"])))
+                elif r in ("featured", "motif"):
+                    featured.append((float(sp["start_s"]), float(sp["end_s"])))
+        elif role in SC.TRANSITIONS:
+            doors.append((float(c["start_s"]), float(c["end_s"])))
+        elif role in SC.FEATURED:
+            featured.append((float(c["start_s"]), float(c["end_s"])))
+    return BD.gap_map(plan["duration_s"], spans, sources=sources, silences=plan.get("silences_declared") or [],
+                      transitions=doors, featured=featured, chapters=a60_chapters(plan))
+
+
+def a60_lints(journal: Journal, plan: dict, stems: dict, *, draft: bool = False) -> list[str]:
+    """A60, the bed contract, on the music as the mix played it (bed.checks): bed-under-speech, gap-lift, gap-rise,
+    bed-hold, transition-door, transition-consistency, coverage-floor, declared-silence-only, silence-tail and
+    room-tone. Blocking on a final render; warnings under --draft, --audio-only and --until. A film with no score is
+    journaled as such (a60-unscored, a warning). Returns the reasons to refuse."""
+    if plan.get("sound_contract") != BD.CONTRACT:
+        journal.lint("a60-unscored", True, stage="assembly", phase="preflight", unit="music", severity="warn",
+                     grammar="A60", evidence={"why": "the film places no music cue: the bed contract has nothing to judge"})
+        return []
+    a = stems.get("a60")
+    if a is None:
+        journal.lint("a60-unscored", False, stage="assembly", phase="preflight", unit="music", severity="warn",
+                     grammar="A60", evidence={"why": "the score is silent: no music sounds anywhere in the mix"})
+        return []
+    checks = BD.checks(a["music"], a["gmap"], auto=a["auto"], silences=plan.get("silences_declared") or [],
+                       sources=a["own_sound"], voice100=stems.get("voice100"), chapters=a60_chapters(plan),
+                       room=a["room"])
+    out = []
+    for c in checks:
+        journal.lint(c["rule"], c["ok"], stage="assembly", phase="preflight", unit=c["unit"],
+                     severity="warn" if draft else "block", grammar="A60", evidence=c["evidence"])
+        if not c["ok"] and not draft:
+            ev = {k: v for k, v in c["evidence"].items() if k not in ("fix", "bad", "holes", "cuts", "loud")}
+            out.append(f"{c['rule']} ({c['unit']}: {ev}; {c['evidence'].get('fix')})")
+    return out
+
+
 def score_lints(journal: Journal, plan: dict, stems: dict, *, draft: bool = False,
                 registry: list[dict] | None = None) -> list[str]:
     """A29 (R1) and A29 refined (R10), the house score standard on the music
@@ -9417,8 +9577,9 @@ def score_lints(journal: Journal, plan: dict, stems: dict, *, draft: bool = Fals
                              own_sound=stems.get("own_sound", []), duck100=stems.get("duck100"),
                              voice_grid=stems.get("voice_grid"), duck_grid=stems.get("duck_grid"), spans=stems.get("spans"),
                              voice100=stems.get("voice100"), cards=cards, phone=stems.get("phone"),
-                             reuse=SC.reuse_check(film, {"slug": plan["slug"]}, registry, mine=mine), take=stems.get("take"))
-    out = []
+                             reuse=SC.reuse_check(film, {"slug": plan["slug"]}, registry, mine=mine), take=stems.get("take"),
+                             a60=plan.get("sound_contract") == BD.CONTRACT)
+    out = a60_lints(journal, plan, stems, draft=draft)
     canary = SC.take_canary()
     for c in checks:
         # A29 take: a take's checks are a canary, log-only until SC.TAKE_CANARY_UNTIL, then blocking as the rest
@@ -10061,9 +10222,11 @@ def readings_doc(plan: dict, *, durations: bool = True) -> list[dict]:
                              "start_s": ln.get("start_s"), "text": ln.get("text"),
                              # A56: the computer voice that reads it (engine:voice), stated here, never in the frame
                              "reader": (plan.get("reader_voices") or {}).get(ln["id"]),
-                             "credit": (("Read by a computer voice." if ln.get("speaker") in recorded else
-                                         f"Read by a computer voice. No recording of {sp.get('name', ln.get('speaker'))} was used.")
-                                        if ln.get("read_by") else "original recording")})
+                             # 6.2 refined: the credit by its state (computer; converted, the pilot's, unused yet)
+                             "credit": (VS.reading_credit((plan.get("read_kinds") or {}).get(ln["id"], "computer"),
+                                                          sp.get("name", ln.get("speaker")),
+                                                          recorded=ln.get("speaker") in recorded)
+                                        if ln.get("read_by") else VS.ARCHIVAL_CREDIT)})
             if archival_span(ln):
                 readings[-1].update(mark="ARCHIVE", clip=ln["clip"], in_s=float(ln["in_s"]), out_s=float(ln["out_s"]),
                                     source=ln.get("source") or ln["clip"], transcript_source=ln.get("transcript_source"))
@@ -10143,12 +10306,18 @@ def render(film: Path | str, out: Path | str | None = None, *, height: int = 108
            workers: int = DEFAULT_WORKERS, burn_subtitles: bool = False, min_free_gb: float = MIN_FREE_GB,
            encode_preset: str = "slow", draft: bool = False, fit_voices_opt: bool = False, audio_only: bool = False,
            until_s: float | None = None, shots: str | tuple | None = None, journal: Journal | None = None,
-           write_stems: bool = False, write_layers: bool = False, mono: bool = False) -> dict:
+           write_stems: bool = False, write_layers: bool = False, mono: bool = False,
+           remix: Path | str | None = None) -> dict:
     film = Path(film).resolve()
     out = Path(out).resolve() if out else film / "out"
     W, H = frame_size(height)
     journal = journal or Journal(film=film.name, out_dir=out)
     run_t0 = time.perf_counter()
+    # A60 remix: the film's sound made again under the current law and put on an existing master's picture, with no
+    # frame rendered. Its lints bind as a final render's do (only --draft makes them warnings).
+    remix = Path(remix).resolve() if remix else None
+    if remix is not None:
+        audio_only = True
     pair = None
     if shots is not None:
         try:
@@ -10197,6 +10366,11 @@ def render(film: Path | str, out: Path | str | None = None, *, height: int = 108
                               "in its own folder, so running the same --shots again resumes)")
             if audio_only:
                 raise Refused("--shots with --audio-only: not supported (a span is its pictures with the film's sound)")
+        if remix is not None and (shots is not None or until_s is not None or write_layers or mono):
+            raise Refused("--remix with --shots, --until, --layers or --mono: not supported (a remix is the whole film's "
+                          "stereo sound on the whole master)")
+        if remix is not None and (not remix.is_file() or remix == (out / "master.mp4").resolve()):
+            raise Refused(f"--remix {remix}: the master must exist and is never overwritten (write the remix to another --out)")
         if write_layers and (shots is not None or until_s is not None or audio_only):
             raise Refused("--layers with --shots, --until or --audio-only: not supported (the layers are the whole "
                           "film's: every shot's plate and one full-length overlay pass)")
@@ -10225,7 +10399,7 @@ def render(film: Path | str, out: Path | str | None = None, *, height: int = 108
                 f"{b['unit']}: {b['file']} ({b['why']})" for b in bad_sources))
         with journal.unit("scout", "plan", size={"driver": "items", "value": 0}) as u:
             plan = build_plan(film, W=W, H=H, burn_subtitles=burn_subtitles, journal=journal, play=play, draft=draft,
-                              until_s=until_s, check=shots is not None or until_s is not None or audio_only)
+                              until_s=until_s, check=shots is not None or until_s is not None or (audio_only and remix is None))
             u.size = {"driver": "items", "value": len(plan["shots"])}
         if plan["placeholder_media"]:   # kept only by a draft or a check render (placeholder-media blocks a final one)
             # what this run writes, said as it is: a span writes no sources file, --audio-only no master
@@ -10240,7 +10414,7 @@ def render(film: Path | str, out: Path | str | None = None, *, height: int = 108
                           placeholder_media=plan["placeholder_media"])
         # E15: binding on a run that renders the final frames; --draft, --audio-only (no frames) and --until (a check
         # render) journal them as warnings
-        advisory = draft or audio_only or until_s is not None
+        advisory = draft or (audio_only and remix is None) or until_s is not None
         lt_refusals = (lower_third_time_lints(journal, plan, draft=advisory) + credits_roll_lints(journal, plan, draft=advisory)
                        + label_rate_lint(journal, plan, draft=advisory) + phone_legibility_lint(journal, plan) + mark_key_lints(journal, dict(plan, until_s=until_s), draft=advisory))
         lt_refusals += black_dip_lints(journal, plan, draft=advisory)
@@ -10422,6 +10596,15 @@ def render(film: Path | str, out: Path | str | None = None, *, height: int = 108
             journal.artifact("assembly", mix_for_master, unit="loudness", role="check-mix-span")
             journal.event("unit", "assembly", "loudness", lens="span-mix", status="info", samples=[n0, n1], rate=sr,
                           frames=[span["f0"], span["f1"]], file=mix_for_master.name)
+        if remix is not None:                # A60 remix: the new sound on the existing master's picture
+            rm = remux_master(remix, work / "mix-norm.wav", out / "master.mp4", plan, journal)
+            journal.stage("assembly", "done", detail={"remix": str(remix)})
+            summary = {"run": journal.run, "journal": str(journal.path), "mix": str(work / "mix-norm.wav"), "loudness": loud,
+                       "master": str(out / "master.mp4"), "remix_of": str(remix), "frames": rm["frames"],
+                       "duration_s": plan["duration_s"], "wall_s": round(time.perf_counter() - run_t0, 2)}
+            journal.event("stage", "run", None, lens="run.end", status="done", outcome="ok", remix=str(remix),
+                          **{k: v for k, v in summary.items() if k != "loudness"})
+            return summary
         if audio_only:                       # --audio-only: the pre-flight and the sound, no frames and no master
             journal.stage("assembly", "done", detail={"audio_only": True})
             summary = {"run": journal.run, "journal": str(journal.path), "mix": str(work / "mix-norm.wav"), "loudness": loud,
@@ -10876,6 +11059,10 @@ def main(argv=None) -> int:
                     help="also write every shot's clean plate with 1 s handles (ProRes 422 HQ), one full-length overlay "
                          "pass (ProRes 4444 with alpha) and layers.json under <out>/layers, after the master (journaled; "
                          "off by default, no effect on the master)")
+    ap.add_argument("--remix", type=Path, default=None, metavar="MASTER",
+                    help="A60: make the film's sound again (the pre-flight and the mix, no frames) and put it on this "
+                         "existing master's picture without re-encoding it -> <out>/master.mp4; lints bind as on a "
+                         "final render (--draft makes them warnings); run --sources-only on <out> after")
     ap.add_argument("--mono", action="store_true",
                     help="the fallback: a mono programme and a mono master, as rendered before A58 (default: stereo)")
     a = ap.parse_args(argv)
@@ -10890,10 +11077,16 @@ def main(argv=None) -> int:
     try:
         s = render(a.film, a.out, height=a.res, from_shot=a.from_shot, workers=a.workers, burn_subtitles=a.burn_subtitles,
                    draft=a.draft, fit_voices_opt=a.fit_voices, audio_only=a.audio_only, until_s=a.until_s, shots=a.shots,
-                   write_stems=a.stems, write_layers=a.layers, mono=a.mono)
+                   write_stems=a.stems, write_layers=a.layers, mono=a.mono, remix=a.remix)
     except Refused as e:
         print(f"render: refused: {e}", file=sys.stderr)
         return 2
+    if a.remix:
+        lo = s["loudness"]
+        print(f"render: remix, {s['frames']} frames of {a.remix} with the new sound -> {s['master']} "
+              f"({lo.get('output_i')} LUFS, {lo.get('output_tp')} dBTP)")
+        print(f"render: journal {s['journal']}")
+        return 0
     if a.audio_only:
         lo = s["loudness"]
         print(f"render: audio only, {s['duration_s']:.2f} s -> {s['mix']} "

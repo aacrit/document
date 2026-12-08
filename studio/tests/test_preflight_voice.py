@@ -42,7 +42,7 @@ ENGINE = Path(R.__file__).resolve().parent
 # Rules the sound path names through a variable, not a literal (sound_lints' floors), or from score.score_checks
 # (score_lints journals c["rule"]): the table lists them by name or as one group.
 DYNAMIC = {"voiceless-floor": "sound_lints", "readings-floor": "sound_lints", "women-floor": "sound_lints",
-           "score-standard checks": "score_lints"}
+           "score-standard checks": "score_lints", "bed-contract checks": "a60_lints"}
 
 
 def engine_sources() -> dict[str, str]:
