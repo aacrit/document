@@ -397,3 +397,103 @@ def test_a_rest_path_holds_still_and_every_move_is_eased_both_ends():
     kinds = [g["kind"] for g in tl["segments"]]
     assert kinds[0] == "hold" and kinds[-1] == "hold" and "creep" not in kinds and tl["rest"]
     assert all(g["v0"] == 0.0 and g["v1"] == 0.0 for g in tl["segments"])
+
+
+# --------------------------------------------------------------------------
+# A59 follow-up (CoS 2026-12-07): truth before the shot; the detector locates the unlocated
+# --------------------------------------------------------------------------
+
+TALL = {"people": [{"name": "person-1", "cue": "Attorney", "x": 0.3322, "y": 0.1321, "w": 0.3739, "h": 0.8613,
+                    "source": "auto", "confidence": 0.64}]}   # Real World 6.6a: taller than the fill window shows
+TALL_FACE = {"faces": [{"x": 0.4788, "y": 0.155, "w": 0.0806, "h": 0.1631, "score": 0.94}], "text": [],
+             "objects": [], "saliency": {"x": 0, "y": 0, "w": 1, "h": 1, "concentration": 0.0}}
+
+
+def _people_ok(p, item, size, dur):
+    tl = T.build(p["stops"], dur, size, ASPECT, 3.0)
+    return T.people_check(T.windows_of(tl), T.people_of(dict(item, id="X")), size)
+
+
+def test_a_hold_whose_frame_holds_everyone_stays_a_hold():
+    item = {"people": [{"name": "a", "x": 0.4, "y": 0.4, "w": 0.1, "h": 0.2}]}
+    p = plan(item, TALL_FACE, words([("Attorney", 5.0)]), size=(1824, 1226), dur=12.0)
+    assert p["truth"] is None and _people_ok(p, item, (1824, 1226), 12.0)["ok"]
+
+
+def test_a_person_taller_than_the_fill_is_tilted_over_never_held_and_never_refused():
+    ws = words([("The", 4.0), ("Attorney", 5.5), ("General", 6.0)])
+    p = plan(TALL, TALL_FACE, ws, size=(1824, 1226), dur=48.08, shot={"preset": "HOLD"})
+    assert p["truth"] and p["truth"]["now"] == "REVEAL" and p["motives"] == ["REVEAL"]
+    assert "misses person-1" in p["why"]
+    assert _people_ok(p, TALL, (1824, 1226), 48.08)["ok"]
+    tl = T.build(p["stops"], 48.08, (1824, 1226), ASPECT, 3.0)
+    assert not CG.double_backs(tl) and tl["stops"][-1]["y"] < 0.5          # it ends at the face's end (the top)
+
+
+def test_the_guard_never_changes_a_truthful_plan():
+    p = plan(measured=PLANE, ws=words([("plane", 5.6)]))
+    assert p["truth"] is None and p["motives"] == ["ARRIVE"]
+
+
+def test_an_unlocated_person_is_located_from_a_free_measured_face():
+    item = {"people": [{"name": "person-1", "x": 0.2, "y": 0.5, "w": 0.1, "h": 0.3}, {"name": "unlocated-1"}]}
+    m = {"faces": [{"x": 0.22, "y": 0.52, "w": 0.03, "h": 0.05, "score": 0.95},     # inside person-1: taken
+                   {"x": 0.70, "y": 0.30, "w": 0.04, "h": 0.06, "score": 0.65},     # under the floor
+                   {"x": 0.12, "y": 0.53, "w": 0.03, "h": 0.06, "score": 0.77}]}    # free: binds
+    new, located, left = CG.locate_people(item, m)
+    assert left == 0 and len(located) == 1 and located[0]["x"] == 0.12 and located[0]["name"] == "unlocated-1"
+    assert new[1]["source"] == "auto" and T.people_of({"people": new})["unlocated"] == 0
+    assert item["people"][1] == {"name": "unlocated-1"}                     # the ledger itself is never rewritten
+
+
+def test_no_free_face_leaves_the_person_unlocated_and_the_whole_picture_is_shown():
+    item = {"people": [{"name": "person-1", "x": 0.0, "y": 0.0, "w": 0.675, "h": 0.985}, {"name": "unlocated-1"}]}
+    m = {"faces": [{"x": 0.25, "y": 0.08, "w": 0.16, "h": 0.35, "score": 0.91}], "text": [], "objects": [],
+         "saliency": {"x": 0, "y": 0, "w": 1, "h": 1, "concentration": 0.0}}
+    assert CG.locate_people(item, m) == (None, [], 1)                        # the face is person-1's own
+    p = plan(item, m, words([("June", 3.0)]), size=(800, 480), dur=17.6, shot={"focus": [0.4, 0.4]})
+    r = _people_ok(p, item, (800, 480), 17.6)
+    assert r["ok"] and r["whole_shown"] and p["motives"] == ["REVEAL"]
+
+
+def test_a_ledger_that_gives_no_count_is_never_guessed_at():
+    assert CG.locate_people({"people": "a crowd"}, TALL_FACE) == (None, [], 0)
+    assert CG.locate_people({}, TALL_FACE) == (None, [], 0)
+
+
+def _tall_on_s3(f, **shot):
+    item_path = f / "stills-ledger.json"
+    led = json.loads(item_path.read_text(encoding="utf-8"))
+    it = next(i for i in led["items"] if i["id"] == "FX-STILL-A")
+    # past the 0.8 of the height the fill shows; named by the narration over S3 ("tone"), so the shot rests on him
+    it["people"] = [{"name": "the tall man", "cue": "tone", "x": 0.30, "y": 0.04, "w": 0.30, "h": 0.92}]
+    item_path.write_text(json.dumps(led), encoding="utf-8")
+    play = json.loads((f / "screenplay.json").read_text(encoding="utf-8"))
+    s3 = next(s for p in play["parts"] for s in p["shots"] if s["id"] == "S3")
+    s3.pop("preset", None)
+    s3.update(shot)
+    (f / "screenplay.json").write_text(json.dumps(play), encoding="utf-8")
+
+
+def test_an_authored_hold_and_focus_that_would_hide_someone_are_re_planned_and_journaled(film, tmp_path):
+    from studio.engine import journal as J
+    from studio.engine.render import build_plan, frame_size
+    f = _copy(film, tmp_path, "tall-hold")
+    _tall_on_s3(f, preset="HOLD", focus=[0.5, 0.5])
+    W, H = frame_size(360)
+    j = J.Journal(film="a59-tall")
+    plan_ = build_plan(f, W=W, H=H, burn_subtitles=False, journal=j, voice_lints="off", write_overlays=False)
+    s3 = next(s for s in plan_["shots"] if s["id"] == "S3")
+    assert s3["_cam"]["shot_plan"]["truth"]["now"] in ("HOLD", "REVEAL")
+    evs = J.read(j.path)
+    assert [e["status"] for e in evs if e.get("rule") == "tour-people" and e.get("unit") == "S3"] == ["pass"]
+    assert any(e["kind"] == "decision" and e.get("unit") == "S3" and "re-planned for A7" in e.get("what", "")
+               for e in evs)
+
+
+def test_an_authored_camera_path_that_hides_someone_is_refused_with_its_fix(film, tmp_path):
+    from studio.engine.render import Refused
+    f = _copy(film, tmp_path, "tall-path")
+    _tall_on_s3(f, camera=[{"t": 0, "x": 0.5, "y": 0.5, "z": 1.2}])
+    with pytest.raises(Refused, match=r"tour-people \(S3\).*never re-planned"):
+        _plan(f)
