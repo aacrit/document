@@ -130,7 +130,17 @@ def make_film(dest: Path) -> Path:
     make_media.film(dest)
     tone(dest / "audio" / "L1.wav", 2.0)
     tone(dest / "audio" / "L2.wav", 1.2, 330.0)
+    measure(dest)
     return dest
+
+
+def measure(film: Path) -> dict:
+    """A59 (R-C7): a release render fails on an unmeasured still, so a test film's stills are measured for real,
+    with the pinned OpenCV stack (YuNet, the text detector, saliency; MediaPipe's objects left out so the cache is
+    the same everywhere), and the cache written beside its stills ledger. A test that redraws a still measures
+    again."""
+    from studio.engine import regions as RG
+    return RG.run(film, write=True, objects=False)
 
 
 @pytest.fixture(scope="session")

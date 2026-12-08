@@ -324,6 +324,8 @@ def _archive_film(tmp_path, *, opt_out: bool = False):
 
 
 def _plan(film, name="levels"):
+    from conftest import measure
+    measure(film)                              # A59 (R-C7): a still the test redrew is measured before a release plan
     j = J.Journal(film=name)
     return R.build_plan(film, W=640, H=360, burn_subtitles=False, journal=j), j
 

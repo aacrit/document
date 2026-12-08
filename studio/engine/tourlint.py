@@ -177,14 +177,20 @@ def min_move_after_cut(tl: dict, *, min_s: float = MIN_MOVE_AFTER_CUT_S, continu
     ``min_s`` is kept for the evidence (A49's old floor), never applied."""
     segs = tl["segments"]
     g0 = segs[0] if segs else None
+    if tl.get("rest"):
+        # A59 (R-C4): A54(c) is repealed; a still may open at rest (a HOLD is a shot)
+        return {"ok": True, "from_rest": bool(g0 is None or g0["kind"] == "hold"), "rule": "rest is a shot (A59)",
+                "min_s": min_s}
     if g0 is None or continues_across_cut:
         return {"ok": True, "from_rest": False, "rule": "never from rest", "min_s": min_s}
     a, b = T.at(tl, 0.0), T.at(tl, min(1.0 / hz, float(tl.get("dur") or 1.0 / hz)))
     moving = any(abs(a[k] - b[k]) > 1e-9 for k in ("x", "y", "z"))
     still_seg = g0["kind"] == "hold" or all(abs(g0["a"][k] - g0["b"][k]) <= 1e-12 for k in ("x", "y", "z"))
     from_rest = not moving or still_seg or (g0.get("v0", 0.0) <= 0.0 and g0["t1"] > g0["t0"])
-    return {"ok": not from_rest, "from_rest": from_rest, "first": g0["kind"], "v0": round(g0.get("v0", 0.0), 6),
-            "rule": "never from rest", "min_s": min_s}
+    # A59 (R-C4, founder 2026-12-07): A54(c) "never from rest" is repealed; a still opening at rest is a shot, so
+    # this is reported, never warned
+    return {"ok": True, "from_rest": from_rest, "first": g0["kind"], "v0": round(g0.get("v0", 0.0), 6),
+            "rule": "rest is a shot (A59; A54(c) repealed)", "min_s": min_s}
 
 
 def degenerate_stops(tl: dict) -> dict:

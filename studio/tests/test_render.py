@@ -11,7 +11,7 @@ from studio.engine import journal as J
 from studio.engine import motion as M
 from studio.engine import render as R
 from studio.engine import score as SC
-from conftest import HEIGHT, ROOT, WORKERS, make_film
+from conftest import HEIGHT, ROOT, WORKERS, make_film, measure
 
 LETTERBOX = np.array(M.PALETTE["letterbox"])
 
@@ -728,6 +728,8 @@ def _move_l2(film):
 
 
 def _plan(film, name="t", **kw):
+    from conftest import measure
+    measure(film)                              # A59 (R-C7): a still the test redrew is measured before a release plan
     j = J.Journal(film=name)
     return R.build_plan(film, W=640, H=360, burn_subtitles=False, journal=j, **kw), j
 
@@ -1445,6 +1447,7 @@ def _dense_film(tmp_path):
     led = json.loads((film / "stills-ledger.json").read_text(encoding="utf-8"))
     led["items"][1].update(width=3551, height=2037)
     (film / "stills-ledger.json").write_text(json.dumps(led), encoding="utf-8")
+    measure(film)                              # A59 (R-C7): the redrawn still is measured
     return film
 
 
@@ -1504,6 +1507,7 @@ def test_a_one_percent_crop_of_a_detailed_still_fails_a7(tmp_path):
     led = json.loads((film / "stills-ledger.json").read_text(encoding="utf-8"))
     led["items"][1].update(width=1500, height=2000)
     (film / "stills-ledger.json").write_text(json.dumps(led), encoding="utf-8")
+    measure(film)                              # A59 (R-C7): the redrawn still is measured
     plan = _hold_whole(R.build_plan(film, W=1920, H=1080, burn_subtitles=False, journal=J.Journal(film="crop")), "S4")
     i = [s["id"] for s in plan["shots"]].index("S4")
     scores = {}
@@ -1554,6 +1558,7 @@ def _use_still(film, maker):
     led = json.loads((film / "stills-ledger.json").read_text(encoding="utf-8"))
     led["items"][1].update(width=w, height=h)
     (film / "stills-ledger.json").write_text(json.dumps(led), encoding="utf-8")
+    measure(film)                              # A59 (R-C7): the redrawn still is measured
 
 
 def test_a_mounted_still_is_measured_on_the_photograph_not_the_mount(tmp_path, monkeypatch):

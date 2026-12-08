@@ -744,14 +744,21 @@ def plan_overlay(stills: list[dict], journal=None, lint=None) -> dict:
 # --------------------------------------------------------------------------
 
 
+def film_stills(film: Path, play: dict) -> list[dict]:
+    """The archive stills' ledger items, read without resolving any other item's path (A59:
+    ``render.load_ledgers`` resolves every reel too, and Real World's reels on the failing D: hung it, so its
+    stills were never measured); a still on a ``never_on`` drive is never opened."""
+    from studio.engine import regions as RG
+    return still_items(play, {k: v for k, v in RG.still_assets(film, play).items() if not v.get("_never_on")})
+
+
 def check(film: Path) -> dict:
     """``--check``: the live determinism proof, outside the test suite (CI
     never installs MediaPipe). Every still is measured twice from scratch by
     two separately built detector stacks; both must be the same bytes, and
     the same as the cached entry when there is one."""
-    from studio.engine import render as R
     play = json.loads((film / "screenplay.json").read_text(encoding="utf-8"))
-    items = still_items(play, R.load_ledgers(film, play))
+    items = film_stills(film, play)
     a, b = CPU(), CPU()
     out = []
     for it in items:
@@ -767,9 +774,8 @@ def check(film: Path) -> dict:
 
 
 def run(film: Path, write: bool, vl: bool = False) -> dict:
-    from studio.engine import render as R
     play = json.loads((film / "screenplay.json").read_text(encoding="utf-8"))
-    items = still_items(play, R.load_ledgers(film, play))
+    items = film_stills(film, play)
     cues = shot_cues(s for part in play.get("parts", []) for s in part.get("shots", []))
     meas = Measurer(True, vl=vl)
     caches: dict = {}
