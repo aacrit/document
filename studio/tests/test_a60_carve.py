@@ -63,7 +63,7 @@ def test_a_dense_bed_fails_the_phone_check_and_the_carve_passes_it_cutting_only_
     cv = BD.carve(v, bed, SPAN, T)
     d = cv["depths"][0]
     assert -BD.CARVE_MAX_DB <= d["gain_db"] < 0 and not d["capped"]
-    carved = BD.apply_carve(bed, cv["curve"], cv["shape"])
+    carved = BD.apply_carve(bed, cv["curve"], cv["shape"], presence=cv["presence"])
     after = _phone(v, carved)
     assert after["ok"] and after["evidence"]["min_margin_db"] >= SC.PHONE_VOICE_MARGIN_DB
     # just enough: a step shallower would not have passed
@@ -83,12 +83,13 @@ def test_a_clear_bed_is_not_carved_and_an_impossible_one_is_capped():
     quiet = _dense_bed(-40.0)
     cv = BD.carve(v, quiet, SPAN, T)
     assert cv["depths"][0]["gain_db"] == 0.0 and not np.any(cv["curve"] < 0)
-    assert np.array_equal(BD.apply_carve(quiet, cv["curve"], cv["shape"]), quiet)
-    loud = _dense_bed(-25.0)
+    assert np.array_equal(BD.apply_carve(quiet, cv["curve"], cv["shape"], presence=cv["presence"]), quiet)
+    loud = _dense_bed(-20.0)
     cv = BD.carve(v, loud, SPAN, T)
-    assert cv["depths"][0]["gain_db"] == -BD.CARVE_MAX_DB and cv["depths"][0]["capped"]
+    d = cv["depths"][0]
+    assert d["gain_db"] == -BD.CARVE_MAX_DB and d["presence_db"] == -BD.CARVE_PRESENCE_MAX_DB and d["capped"]
     rec = BD.carve_record(cv)
-    assert rec["capped"] == 1 and rec["deepest_db"] == -BD.CARVE_MAX_DB
+    assert rec["capped"] == 1 and rec["deepest_db"] == -BD.CARVE_PRESENCE_MAX_DB
 
 
 def test_the_curve_keys_on_the_voice_with_its_attack_and_release():
@@ -140,6 +141,7 @@ def test_build_mix_carves_under_speech_so_the_phone_check_passes_and_the_bed_and
 
     def mix(cap):
         monkeypatch.setattr(BD, "CARVE_MAX_DB", cap)
+        monkeypatch.setattr(BD, "CARVE_PRESENCE_MAX_DB", 0.0 if cap == 0 else 15.0)
         j = J.Journal(film=f"carve-{cap}")
         plan = R.build_plan(film, W=640, H=360, burn_subtitles=False, journal=j, draft=True)
         assert plan["sound_contract"] == "A60"
@@ -152,7 +154,7 @@ def test_build_mix_carves_under_speech_so_the_phone_check_passes_and_the_bed_and
     plan, stems, sides, m, placed, j = mix(9.0)
     assert stems["phone"]["checks"][0]["ok"]
     rec = stems["a60"]["carve"]
-    assert rec["carved"] >= 1 and rec["capped"] == 0 and -9.0 <= rec["deepest_db"] < 0
+    assert rec["carved"] >= 1 and rec["capped"] == 0 and -15.0 <= rec["deepest_db"] < 0
     assert any(e["kind"] == "decision" and "dialogue carve" in e["what"] for e in J.read(j.path))
     # the bed's broadband level under speech, judged before the carve, holds at -35 +- 2
     sp = [c for c in BD.checks(stems["a60"]["music"], stems["a60"]["gmap"], auto=stems["a60"]["auto"],
@@ -180,3 +182,63 @@ def test_the_lower_edge_reaches_700_hz_and_keeps_the_body_under_500():
     carved = BD.apply_carve(bed, curve, shape)
     assert _band_db(bed, 750, 950) - _band_db(carved, 750, 950) > 2.5
     assert abs(_band_db(bed, 60, 250) - _band_db(carved, 60, 250)) < 0.2
+
+
+def _strings(level):
+    """A string section's bed: notes whose harmonics stand in 1 to 4 kHz (four voices, 16 partials each, rolling off
+    6 dB an octave), at ``level`` LUFS, with a low body (60 to 250 Hz, 300 to 450 Hz) beside it."""
+    t = np.arange(int(T * RATE)) / RATE
+    x = np.zeros(len(t))
+    for f0 in (196.0, 247.0, 294.0, 392.0):
+        for k in range(1, 17):
+            if 900.0 <= k * f0 <= 4200.0:
+                x += np.sin(2 * np.pi * k * f0 * t + k) / k
+    return (_at(x.astype(np.float32), level) + _at(_noise(T, 3, 60, 250), level - 12)
+            + _at(_noise(T, 7, 300, 450), level - 18))
+
+
+def test_the_strings_harmonics_fail_at_9_db_and_the_presence_band_meets_the_margin_by_15():
+    """CoS 2026-12-07: in NV and RW about 85% of the masking energy left after re-voicing and a 9 dB carve was the
+    strings' 1 to 4 kHz harmonics. Under speech the presence band may go to 15 dB, the smallest depth that meets the
+    phone-check; 700 Hz to 1 kHz stays at 9 dB and the body is untouched."""
+    v, bed = _voice(), _strings(-29.0)
+    assert not _phone(v, bed)["ok"]
+    nine = BD.carve_shape(v, SPAN)
+    c9 = BD.carve_curve([{"start_s": 4.0, "end_s": 16.0, "gain_db": -9.0}], T)
+    assert not _phone(v, BD.apply_carve(bed, c9, nine))["ok"]                     # the old 9 dB cap: still covered
+    cv = BD.carve(v, bed, SPAN, T)
+    d = cv["depths"][0]
+    assert d["gain_db"] == -BD.CARVE_MAX_DB and -BD.CARVE_PRESENCE_MAX_DB <= d["presence_db"] < -BD.CARVE_MAX_DB
+    assert not d["capped"]
+    carved = BD.apply_carve(bed, cv["curve"], cv["shape"], presence=cv["presence"])
+    assert _phone(v, carved)["ok"]
+    assert BD.carve_record(cv)["past_band_cap"] == 1
+    # the smallest such depth: a step shallower in the presence band does not pass
+    shallower = BD.carve_curve([dict(d, presence_db=d["presence_db"] + BD.CARVE_STEP_DB)], T, key="presence_db")
+    assert not _phone(v, BD.apply_carve(bed, cv["curve"], cv["shape"], presence=shallower))["ok"] or         d["min_margin_after_db"] < SC.PHONE_VOICE_MARGIN_DB + BD.CARVE_SAFETY_DB + 0.5
+    # 1.5 to 3 kHz falls by more than 9 dB; 750 to 950 Hz by at most 9; the body holds
+    assert _band_db(bed, 1500, 3000) - _band_db(carved, 1500, 3000) > 9.0
+    # partial by partial (a band filter would leak the deeper-cut 988 Hz partial): 784 and 882 Hz, under 1 kHz, fall
+    # by at most 9 dB; 1470 and 1960 Hz, in the presence band, by more
+    def partial_db(x, hz):
+        seg = x[5 * RATE: 15 * RATE].astype(np.float64)
+        spec = np.abs(np.fft.rfft(seg * np.hanning(len(seg))))
+        return 20 * np.log10(spec[int(round(hz * len(seg) / RATE))])
+    for hz in (784.0, 882.0):
+        assert partial_db(bed, hz) - partial_db(carved, hz) <= 9.0 + 0.1
+    for hz in (1470.0, 1960.0):
+        assert partial_db(bed, hz) - partial_db(carved, hz) > 9.0
+    assert abs(_band_db(bed, 60, 250) - _band_db(carved, 60, 250)) < 0.2
+    assert abs(_band_db(bed, 300, 450) - _band_db(carved, 300, 450)) < 1.0
+
+
+def test_the_presence_window_is_zero_at_1_khz_and_under_and_the_parts_sum_to_the_shape():
+    f = np.array([500.0, 900.0, 1000.0, 1075.0, 1200.0, 2500.0, 3850.0, 4000.0, 4500.0])
+    p = BD.presence_window(f)
+    assert list(p[[0, 1, 2, 7, 8]]) == [0.0, 0.0, 0.0, 0.0, 0.0] and p[4] == p[5] == 1.0 and 0 < p[3] < 1
+    shape = BD.carve_shape(_voice(), SPAN)
+    ff = np.linspace(100, 8000, 500)
+    assert np.allclose(BD._wmag(shape, "rest")(ff) + BD._wmag(shape, "presence")(ff), BD._wmag(shape)(ff))
+    ladder = BD.carve_ladder()
+    assert ladder[0] == (0.0, 0.0) and ladder[-1] == (-BD.CARVE_MAX_DB, -BD.CARVE_PRESENCE_MAX_DB)
+    assert all(a >= -BD.CARVE_MAX_DB for a, _ in ladder) and all(b <= a for a, b in ladder)

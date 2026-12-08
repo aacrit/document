@@ -7735,19 +7735,21 @@ def build_mix(plan: dict, film: Path, journal: Journal, *, draft: bool = False,
         if stems is not None:
             a60.update(music=BD.grids(music * duck), room=BD.grids(music * duck + amb))
         cv = BD.carve(voice, music * duck + amb, spans, len(music) / AUDIO_RATE)
-        music, amb = BD.apply_carve(music, cv["curve"], cv["shape"]), BD.apply_carve(amb, cv["curve"], cv["shape"])
+        music, amb = BD.apply_carve(music, cv["curve"], cv["shape"], presence=cv["presence"]), BD.apply_carve(amb, cv["curve"], cv["shape"], presence=cv["presence"])
         if stereo:
-            s_music = BD.apply_carve(s_music, cv["curve"], cv["shape"])
-            s_amb = BD.apply_carve(s_amb, cv["curve"], cv["shape"])
+            s_music = BD.apply_carve(s_music, cv["curve"], cv["shape"], presence=cv["presence"])
+            s_amb = BD.apply_carve(s_amb, cv["curve"], cv["shape"], presence=cv["presence"])
         rec = BD.carve_record(cv)
         a60["carve"] = rec
         journal.decision("assembly", f"A60: the dialogue carve under {rec['carved']} of {rec['lines']} lines, deepest "
                          f"{rec['deepest_db']:g} dB", "A60 (4): the intelligibility band of the music and ambience cut "
                          "under speech by just enough for the phone-check, at most "
-                         f"{BD.CARVE_MAX_DB:g} dB, linked across L and R; lows and highs untouched", unit="music",
+                         f"{BD.CARVE_MAX_DB:g} dB, then the 1 to 4 kHz presence band alone to at most "
+                         f"{BD.CARVE_PRESENCE_MAX_DB:g} dB ({rec['past_band_cap']} line(s)); linked across L and R; "
+                         "the body under 500 Hz untouched", unit="music",
                          evidence=rec)
         if rec["capped"]:
-            journal.human("assembly", f"A60: {rec['capped']} line(s) need more than the carve's {BD.CARVE_MAX_DB:g} dB: "
+            journal.human("assembly", f"A60: {rec['capped']} line(s) need more than the carve's {BD.CARVE_PRESENCE_MAX_DB:g} dB: "
                           "thin the score in the voice band there (phone-check says where)",
                           capped=[d for d in rec["spans"] if d["capped"]][:30])
     else:

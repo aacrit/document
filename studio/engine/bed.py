@@ -703,28 +703,65 @@ def carve_shape(voice: np.ndarray, spans, *, max_s: float = 120.0) -> dict:
             "measured_s": round(frames * hop / RATE, 1)}
 
 
-def _wmag(shape):
+CARVE_PRESENCE_HZ = (1000.0, 4000.0)    # the presence band (CoS 2026-12-07): the strings' harmonics that mask the words
+CARVE_PRESENCE_RAMP_HZ = (150.0, 300.0)  # its edges ramp in over 1.0 to 1.15 kHz and out over 3.7 to 4.0 kHz, so it is 0
+                                         # at 1 kHz and under (700 Hz to 1 kHz stays at CARVE_MAX_DB) and at 4 kHz and over
+CARVE_PRESENCE_MAX_DB = 15.0             # the presence band may go this deep under speech, past the band's CARVE_MAX_DB
+
+
+def presence_window(f) -> np.ndarray:
+    """The presence band's weight, 0 to 1: 0 at CARVE_PRESENCE_HZ[0] and under, rising linearly over
+    CARVE_PRESENCE_RAMP_HZ[0], 1 through the band, falling to 0 over CARVE_PRESENCE_RAMP_HZ[1] to CARVE_PRESENCE_HZ[1]."""
+    f = np.asarray(f, np.float64)
+    lo, hi = CARVE_PRESENCE_HZ
+    up = np.clip((f - lo) / CARVE_PRESENCE_RAMP_HZ[0], 0.0, 1.0)
+    down = np.clip((hi - f) / CARVE_PRESENCE_RAMP_HZ[1], 0.0, 1.0)
+    return up * down
+
+
+def _wmag(shape, part: str = "all"):
+    """The carve's filter: the whole shape (``all``), its presence part (``presence``: shape x presence_window) or the
+    rest (``rest``: shape x (1 - presence_window)); presence + rest = all, exactly."""
     F, W = shape["f"], shape["w"]
-    return lambda f: np.interp(f, F, W, left=0.0, right=0.0)
+    if part == "all":
+        return lambda f: np.interp(f, F, W, left=0.0, right=0.0)
+    if part == "presence":
+        return lambda f: np.interp(f, F, W, left=0.0, right=0.0) * presence_window(f)
+    return lambda f: np.interp(f, F, W, left=0.0, right=0.0) * (1.0 - presence_window(f))
+
+
+def carve_ladder() -> list[tuple[float, float]]:
+    """The depths searched, shallowest first: the whole band together from 0 to CARVE_MAX_DB in CARVE_STEP_DB steps,
+    then the presence band alone on to CARVE_PRESENCE_MAX_DB with the rest held at CARVE_MAX_DB. Each is (rest dB,
+    presence dB), as cuts (0 or less)."""
+    steps = [(-d, -d) for d in np.arange(0.0, CARVE_MAX_DB + 1e-9, CARVE_STEP_DB)]
+    steps += [(-CARVE_MAX_DB, -d) for d in np.arange(CARVE_MAX_DB + CARVE_STEP_DB, CARVE_PRESENCE_MAX_DB + 1e-9,
+                                                     CARVE_STEP_DB)]
+    return [(float(a), float(b)) for a, b in steps]
 
 
 def carve_depths(voice: np.ndarray, bg: np.ndarray, spans, shape: dict) -> list[dict]:
     """The carve's depth for each spoken line (``spans``: each line's first to last word), as the phone-check judges
-    it (score.phone_check's windows and speech gate; ``bg`` the music and ambience as heard): the shallowest cut on a
-    CARVE_STEP_DB grid, down to CARVE_MAX_DB, that brings every speech window of the line to the phone-check's margin
-    plus CARVE_SAFETY_DB. A line that meets it uncut gets 0; one that needs more than the cap gets the cap
-    (``capped``: the music director thins the score in the voice band there). One depth per line, so the bed holds
-    still while a line is spoken. Returns [{start_s, end_s, gain_db, min_margin_before_db, min_margin_after_db,
-    windows, capped}]."""
+    it (score.phone_check's windows and speech gate; ``bg`` the music and ambience as heard): the first step of
+    carve_ladder that brings every speech window of the line to the phone-check's margin plus CARVE_SAFETY_DB. So the
+    whole band is cut together up to CARVE_MAX_DB, and only then the presence band alone deeper, to
+    CARVE_PRESENCE_MAX_DB. A line that meets the margin uncut gets 0; one that needs more than the ladder's last step
+    gets it (``capped``: the music director thins the score there). One depth per line, so the bed holds still while
+    a line is spoken. Returns [{start_s, end_s, gain_db (the rest of the band), presence_db, min_margin_before_db,
+    min_margin_after_db, windows, capped}]."""
     lo, hi = SC.VOICE_BAND_HZ
     win, hop = int(SC.PHONE_WINDOW_S * RATE), int(SC.PHONE_WINDOW_HOP_S * RATE)
-    wmag = _wmag(shape)
-    grid = -np.arange(0.0, CARVE_MAX_DB + 1e-9, CARVE_STEP_DB)
-    cc = 1.0 - 10 ** (grid / 20)
+    wr, wp = _wmag(shape, "rest"), _wmag(shape, "presence")
+    ladder = carve_ladder()
+    c1 = np.array([1.0 - 10 ** (a / 20) for a, _ in ladder])
+    c2 = np.array([1.0 - 10 ** (b / 20) for _, b in ladder])
     need = SC.PHONE_VOICE_MARGIN_DB + CARVE_SAFETY_DB
 
     def pb(f):
         return SC.phone_mag(f) * ((f >= lo) & (f <= hi))
+
+    def mean_of(x, y, starts):
+        return np.array([np.mean(x[s: s + win] * y[s: s + win]) for s in starts])
 
     out = []
     for a, b in spans or []:
@@ -732,36 +769,43 @@ def carve_depths(voice: np.ndarray, bg: np.ndarray, spans, shape: dict) -> list[
         if i1 - i0 < RATE // 10:
             continue
         p0, p1 = max(0, i0 - RATE // 4), min(len(voice), i1 + RATE // 4)
-        v = SC._filtered(voice[p0:p1], pb)[i0 - p0: i1 - p0].astype(np.float64)
-        A = SC._filtered(bg[p0:p1], pb)[i0 - p0: i1 - p0].astype(np.float64)
-        B = SC._filtered(bg[p0:p1], lambda f: pb(f) * wmag(f))[i0 - p0: i1 - p0].astype(np.float64)
+        cut = slice(i0 - p0, i1 - p0)
+        v = SC._filtered(voice[p0:p1], pb)[cut].astype(np.float64)
+        A = SC._filtered(bg[p0:p1], pb)[cut].astype(np.float64)
+        R1 = SC._filtered(bg[p0:p1], lambda f: pb(f) * wr(f))[cut].astype(np.float64)
+        R2 = SC._filtered(bg[p0:p1], lambda f: pb(f) * wp(f))[cut].astype(np.float64)
         starts = list(range(0, max(1, len(v) - win + 1), hop)) if len(v) >= win else [0]
-        pv = np.array([np.mean(v[s: s + win] ** 2) for s in starts])
+        pv = mean_of(v, v, starts)
         if not len(pv) or pv.max() <= 0:
             continue
         sp = pv >= np.mean(pv) * 10 ** (-SC.PHONE_SPEECH_DB / 10)
-        a2 = np.array([np.mean(A[s: s + win] ** 2) for s in starts])[sp]
-        ab = np.array([np.mean(A[s: s + win] * B[s: s + win]) for s in starts])[sp]
-        b2 = np.array([np.mean(B[s: s + win] ** 2) for s in starts])[sp]
-        P = np.maximum(a2[None, :] - 2 * cc[:, None] * ab[None, :] + (cc ** 2)[:, None] * b2[None, :], 1e-30)
+        aa, a1, a2 = mean_of(A, A, starts)[sp], mean_of(A, R1, starts)[sp], mean_of(A, R2, starts)[sp]
+        r11, r22, r12 = mean_of(R1, R1, starts)[sp], mean_of(R2, R2, starts)[sp], mean_of(R1, R2, starts)[sp]
+        C1, C2 = c1[:, None], c2[:, None]
+        P = (aa[None, :] + C1 ** 2 * r11[None, :] + C2 ** 2 * r22[None, :] - 2 * C1 * a1[None, :]
+             - 2 * C2 * a2[None, :] + 2 * C1 * C2 * r12[None, :])
+        P = np.maximum(P, 1e-30)
         mins = np.min(np.minimum(10 * np.log10(np.maximum(pv[sp], 1e-30)[None, :] / P), 99.0), axis=1)
         okk = np.flatnonzero(mins >= need - 1e-9)
-        k = int(okk[0]) if len(okk) else len(grid) - 1
-        out.append({"start_s": round(float(a), 3), "end_s": round(float(b), 3), "gain_db": float(grid[k]),
-                    "min_margin_before_db": round(float(mins[0]), 1), "min_margin_after_db": round(float(mins[k]), 1),
-                    "windows": int(sp.sum()), "capped": not len(okk)})
+        k = int(okk[0]) if len(okk) else len(ladder) - 1
+        out.append({"start_s": round(float(a), 3), "end_s": round(float(b), 3), "gain_db": ladder[k][0] + 0.0,
+                    "presence_db": ladder[k][1] + 0.0, "min_margin_before_db": round(float(mins[0]), 1),
+                    "min_margin_after_db": round(float(mins[k]), 1), "windows": int(sp.sum()), "capped": not len(okk)})
     return out
 
 
-def carve_curve(depths: list[dict], duration_s: float, *, grid_s: float = CARVE_GRID_S) -> np.ndarray:
-    """The carve's depth over time (dB; 0 is no cut) on ``grid_s``: each line's depth from its first word to its
-    last, eased in over CARVE_ATTACK_S before it and out over CARVE_RELEASE_S after (sine in-out); where two lines'
-    ramps meet, the deeper cut wins."""
+def carve_curve(depths: list[dict], duration_s: float, *, grid_s: float = CARVE_GRID_S,
+                key: str = "gain_db") -> np.ndarray:
+    """The carve's depth over time (dB; 0 is no cut) on ``grid_s``, of ``key`` (``gain_db``, the band, or
+    ``presence_db``, the presence band): each line's depth from its first word to its last, eased in over
+    CARVE_ATTACK_S before it and out over CARVE_RELEASE_S after (sine in-out); where two lines' ramps meet, the
+    deeper cut wins."""
     n = int(math.ceil(duration_s / grid_s)) + 1
     t = np.arange(n) * grid_s
     g = np.zeros(n)
     for d in depths:
-        if d["gain_db"] >= 0:
+        depth = d.get(key, d["gain_db"])
+        if depth >= 0:
             continue
         a, b = d["start_s"], d["end_s"]
         u = np.zeros(n)
@@ -770,52 +814,61 @@ def carve_curve(depths: list[dict], duration_s: float, *, grid_s: float = CARVE_
         u[pre] = 0.5 - 0.5 * np.cos(np.pi * (t[pre] - (a - CARVE_ATTACK_S)) / CARVE_ATTACK_S)
         post = (t > b) & (t <= b + CARVE_RELEASE_S)
         u[post] = 0.5 + 0.5 * np.cos(np.pi * (t[post] - b) / CARVE_RELEASE_S)
-        g = np.minimum(g, d["gain_db"] * u)
+        g = np.minimum(g, depth * u)
     return g.astype(np.float32)
 
 
-def apply_carve(x: np.ndarray, curve: np.ndarray, shape: dict, *, grid_s: float = CARVE_GRID_S,
-                block_s: float = 87.0) -> np.ndarray:
-    """``x`` with the carve: x - c(t) W(x), W the shape's zero-phase filter and c(t) = 1 - 10^(depth/20), so at
-    depth 0 the signal is untouched sample for sample and at full depth the band falls by the depth where the shape
-    is 1 (less where it is less). Filtered in blocks with 0.5 s of context; a block with no cut is copied. The same
-    curve on a bus's mid and side links it across L and R."""
+def apply_carve(x: np.ndarray, curve: np.ndarray, shape: dict, *, presence: np.ndarray | None = None,
+                grid_s: float = CARVE_GRID_S, block_s: float = 87.0) -> np.ndarray:
+    """``x`` with the carve: x - c1(t) W_rest(x) - c2(t) W_presence(x), the shape's two zero-phase parts, with
+    c = 1 - 10^(depth/20) from ``curve`` (the band) and ``presence`` (the presence band; the band's curve when
+    None, which is the one-depth carve exactly, since the parts sum to the shape). At depth 0 the signal is untouched
+    sample for sample. Filtered in blocks with 0.5 s of context; a block with no cut is copied. The same curves on a
+    bus's mid and side link it across L and R."""
     x = np.asarray(x, np.float32)
     out = x.copy()
-    if not len(x) or not np.any(np.asarray(curve) < -1e-6):
+    presence = curve if presence is None else presence
+    if not len(x) or not (np.any(np.asarray(curve) < -1e-6) or np.any(np.asarray(presence) < -1e-6)):
         return out
-    wmag = _wmag(shape)
+    wr, wp = _wmag(shape, "rest"), _wmag(shape, "presence")
     tg = np.arange(len(curve)) * grid_s
+    tp = np.arange(len(presence)) * grid_s
     blk, ctx = int(block_s * RATE), RATE // 2
     for a in range(0, len(x), blk):
         b = min(len(x), a + blk)
         ts = np.arange(a, b, dtype=np.float64) / RATE
-        c = 1.0 - 10 ** (np.interp(ts, tg, curve, right=0.0) / 20)
-        if not np.any(c > 1e-6):
+        c1 = 1.0 - 10 ** (np.interp(ts, tg, curve, right=0.0) / 20)
+        c2 = 1.0 - 10 ** (np.interp(ts, tp, presence, right=0.0) / 20)
+        if not (np.any(c1 > 1e-6) or np.any(c2 > 1e-6)):
             continue
         lo, hi = max(0, a - ctx), min(len(x), b + ctx)
-        y = SC._filtered(x[lo:hi], wmag)[a - lo: b - lo]
-        out[a:b] = (x[a:b] - c * y).astype(np.float32)
+        y1 = SC._filtered(x[lo:hi], wr)[a - lo: b - lo]
+        y2 = SC._filtered(x[lo:hi], wp)[a - lo: b - lo]
+        out[a:b] = (x[a:b] - c1 * y1 - c2 * y2).astype(np.float32)
     return out
 
 
 def carve(voice: np.ndarray, bg: np.ndarray, spans, duration_s: float) -> dict:
-    """The dialogue carve for a mix: its shape (from ``voice``), each line's depth against ``bg`` (the music as
-    automated plus the ambience, as heard) and the curve. Apply it with apply_carve to the music and the ambience,
-    mid and side alike."""
+    """The dialogue carve for a mix: its shape (from ``voice``), each line's depths against ``bg`` (the music as
+    automated plus the ambience, as heard) and the two curves, ``curve`` (the band) and ``presence``. Apply it with
+    apply_carve(x, cv["curve"], cv["shape"], presence=cv["presence"]) to the music and the ambience, mid and side."""
     shape = carve_shape(voice, spans)
     depths = carve_depths(voice, bg, spans, shape)
-    return {"shape": shape, "depths": depths, "curve": carve_curve(depths, duration_s)}
+    return {"shape": shape, "depths": depths, "curve": carve_curve(depths, duration_s),
+            "presence": carve_curve(depths, duration_s, key="presence_db")}
 
 
 def carve_record(cv: dict) -> dict:
-    """What the journal keeps of a carve: its settings, its summary and every line's depth."""
+    """What the journal keeps of a carve: its settings, its summary and every line's depths."""
     d = cv["depths"]
-    return {"band_hz": [CARVE_LO_HZ, CARVE_HI_HZ], "max_db": CARVE_MAX_DB, "attack_s": CARVE_ATTACK_S,
-            "release_s": CARVE_RELEASE_S, "voice_peak_hz": cv["shape"]["peak_hz"],
+    return {"band_hz": [CARVE_LO_HZ, CARVE_HI_HZ], "max_db": CARVE_MAX_DB,
+            "presence_hz": list(CARVE_PRESENCE_HZ), "presence_max_db": CARVE_PRESENCE_MAX_DB,
+            "attack_s": CARVE_ATTACK_S, "release_s": CARVE_RELEASE_S, "voice_peak_hz": cv["shape"]["peak_hz"],
             "measured_s": cv["shape"]["measured_s"], "lines": len(d),
-            "carved": sum(1 for x in d if x["gain_db"] < 0), "capped": sum(1 for x in d if x["capped"]),
-            "deepest_db": min([x["gain_db"] for x in d] + [0.0]), "spans": d}
+            "carved": sum(1 for x in d if x["presence_db"] < 0),
+            "past_band_cap": sum(1 for x in d if x["presence_db"] < -CARVE_MAX_DB),
+            "capped": sum(1 for x in d if x["capped"]),
+            "deepest_db": min([x["presence_db"] for x in d] + [0.0]), "spans": d}
 
 
 # --------------------------------------------------------------------------
