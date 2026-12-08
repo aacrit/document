@@ -1402,7 +1402,7 @@ def camera_grammar(lint, journal: Journal, s: dict, cam: dict, ctx: dict) -> Non
                          grammar=g["grammar"], phase="preflight", evidence=g["evidence"])
     if plan is None:
         return
-    flags = CG.mix_flags(tl)
+    flags = CG.mix_flags(tl, plan)
     plan.update(flags)
     ctx["mix"].append(plan)
     c = s.get("_cine_ctx") or {}

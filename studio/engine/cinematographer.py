@@ -265,9 +265,10 @@ def named(regs: list[dict], words: list[dict], item: dict, t0: float, dur: float
 
 
 def size_of(z: float, kind: str | None) -> str:
+    """R-C6's sizes by the end's depth; a gentle push short of MEDIUM's band (z under 1.3) is still a WIDE."""
     if kind == "text":
         return "INSERT"
-    if z <= WIDE_MAX + 1e-9:
+    if z < MEDIUM_BAND[0] - 1e-9:
         return "WIDE"
     if z >= CLOSE_MIN - 1e-9:
         return "CLOSE"
@@ -382,6 +383,114 @@ def reveal_stops(size, aspect: float, dur: float, aim=None) -> list[dict] | None
     return [_stop(a, 0.0, "REVEAL"), _stop(a, s0, "REVEAL"), _stop(b, s1, "REVEAL")]
 
 
+PUSH_MIN_Z = 1.1                  # a push shallower than this is no arrival (it reads as drift); a small scan's
+                                  # softness cap (z 1.15 on a 740 px still) still allows a gentle push
+EDGE_PEAK = 0.03                  # a saliency peak this close to the border is the transform's edge artefact
+SWEEP_SHARE = 0.45                # the sweep's share of the time after the opening rest, when both legs must squeeze
+
+
+def reveal_arrive_stops(size, aspect: float, dur: float, aim, zl: float, *, record: bool, kind: str = "face",
+                        cue_t: float | None = None, lead: float = 0.25) -> tuple[list[dict] | None, str]:
+    """A59 (Burns: pan across the picture "and come to a rest on the player the narrator is discussing"): REVEAL,
+    one sweep at the fill end to end (so the whole picture is seen, A7), then ARRIVE, a push onto ``aim`` (a face,
+    text or the subject), landing on the word that names it (``cue_t``, shot seconds) when there is time, else
+    settled before the cut. The push goes as deep as ``zl`` allows, or as the shot's time allows (never under
+    PUSH_MIN_Z); a tight shot drops the opening rest and settles 1.0 s. Never a double-back: the sweep ends at the
+    end nearer ``aim`` and the push may not turn back across the picture. Returns (stops, why) or (None, why not)."""
+    ends = sweep_ends(size, aspect)
+    if ends is None or aim is None:
+        return None, "no sweep or no subject"
+    a, b = ends
+    c = ((aim[0] + aim[2]) / 2.0, (aim[1] + aim[3]) / 2.0)
+    if math.hypot(c[0] - a["x"], c[1] - a["y"]) < math.hypot(c[0] - b["x"], c[1] - b["y"]):
+        a, b = b, a
+    v1 = pan_vector(a, b, size, aspect)
+
+    def end_at(zlim: float):
+        q = T.end_pose({"box": aim, "kind": kind}, size, aspect, zlim, record=record)
+        e = {k: q[k] for k in ("z", "x", "y")}
+        if e["z"] < PUSH_MIN_Z:
+            return None
+        tv = turn_deg(v1, pan_vector(b, e, size, aspect))
+        if tv is None or tv <= DOUBLE_BACK_DEG:
+            return e
+        # anchored: the push keeps the window on the sweep's own end, holding the subject whole
+        x0, y0, x1, y1 = aim
+        fw, fh = T.fill_window(size, aspect)
+        for z in (e["z"], (e["z"] + 1.0) / 2.0 + 0.15, PUSH_MIN_Z):
+            ww, wh = fw / z / size[0], fh / z / size[1]
+            cx = min(max(b["x"], x1 - ww / 2.0), x0 + ww / 2.0)
+            cy = min(max(b["y"], y1 - wh / 2.0), y0 + wh / 2.0)
+            cand = T.settle({"z": z, "x": cx, "y": cy}, size, aspect)
+            t2 = turn_deg(v1, pan_vector(b, cand, size, aspect))
+            if cand["z"] >= PUSH_MIN_Z - 1e-9 and (t2 is None or t2 <= DOUBLE_BACK_DEG):
+                return {k: cand[k] for k in ("z", "x", "y")}
+        return False
+
+    end = end_at(zl)
+    if end is None:
+        return None, f"nothing to push to inside the softness or face cap (z {zl:.2f})"
+    if end is False:
+        return None, "the push would turn back across the picture"
+    sweep_min = max(MOVE_MIN_S, T.leg_min_s(a, b, size, aspect))
+
+    def push_min(e):
+        return max(MOVE_MIN_S, T.leg_min_s(b, e, size, aspect))
+
+    settle, open_s = M.CINE["settle_read_s"], min(OPEN_HOLD_MIN_S, 0.12 * dur)
+    if dur - open_s - settle < sweep_min + push_min(end) + 0.5:
+        settle, open_s = M.CINE["settle_s"], 0.0          # tight: from the cut, settling 1.0 s
+    avail = dur - open_s - settle
+    if avail < sweep_min + push_min(end) + 0.5:
+        lo, hi, best = PUSH_MIN_Z, end["z"], None          # a shallower push that fits the time
+        for _ in range(24):
+            mid = math.sqrt(lo * hi)
+            e = end_at(mid)
+            if e and avail >= sweep_min + push_min(e) + 0.5:
+                best, lo = e, mid
+            else:
+                hi = mid
+        if best is None:
+            return None, f"no time for both legs ({dur:.1f} s)"
+        end = best
+    sweep = min(max(sweep_min, leg_time(a, b, size, aspect)), max(sweep_min, SWEEP_SHARE * avail))
+    pm = push_min(end)
+    land = None
+    if cue_t is not None:
+        # named: the sweep gives way so the push lands on the word, or as soon after it as the legs allow
+        want = cue_t - lead
+        sweep = max(sweep_min, min(sweep, want - open_s - 0.5 - pm))
+        land = min(dur - 0.5, max(want, open_s + sweep + 0.5 + pm))
+    t1 = open_s + sweep
+    if land is None:
+        push = min(max(pm, leg_time(b, end, size, aspect)), avail - sweep - 0.5)
+        land = min(dur - settle, t1 + 0.5 + push)
+    s1 = max(t1 + 0.5, land - max(pm, min(leg_time(b, end, size, aspect), land - t1 - 0.5)))
+    stops = ([_stop(a, 0.0, "REVEAL")] + ([_stop(a, open_s, "REVEAL")] if open_s > 0 else [])
+             + [_stop(b, t1, "REVEAL"), _stop(b, s1, "ARRIVE"), _stop(end, land, "ARRIVE")])
+    if cue_t is None:
+        return stops, "before the cut"
+    return stops, ("on the word" if abs(land - (cue_t - lead)) < 1e-6 else "as soon after the word as the legs allow")
+
+
+def detail_peaks(measured: dict | None, within=None) -> list[dict]:
+    """The saliency peaks worth coming to rest on: strong (v >= 0.5 of the map's own peak), off the border (the
+    spectral residual rings at a picture's edge), and inside ``within`` (a box) when given."""
+    out = []
+    for pk in ((measured or {}).get("saliency") or {}).get("peaks") or []:
+        x, y = float(pk.get("x", 0.0)), float(pk.get("y", 0.0))
+        if float(pk.get("v") or 0.0) < 0.5 or min(x, y, 1.0 - x, 1.0 - y) < EDGE_PEAK:
+            continue
+        if within is not None and not (within[0] <= x <= within[2] and within[1] <= y <= within[3]):
+            continue
+        out.append(pk)
+    return out
+
+
+def detail_box(pk: dict, h: float = 0.12) -> tuple:
+    return (max(0.0, pk["x"] - h), max(0.0, pk["y"] - h), min(1.0, pk["x"] + h), min(1.0, pk["y"] + h))
+
+
 def face_aim(measured: dict | None, target_box=None):
     """The measured face the camera ends on: the best one inside ``target_box`` when given, else the best."""
     fs = [f for f in (measured or {}).get("faces") or [] if _box_of(f) is not None]
@@ -405,6 +514,18 @@ def plan_shot(shot: dict, item: dict, measured: dict | None, words: list[dict], 
     the plan's ``truth`` note says why, and the planner journals it."""
     p = _plan_shot(shot, item, measured, words, size=size, dur=dur, t0=t0, zmax=zmax, face_cap=face_cap,
                    aspect=aspect, people=people, vl=vl, last_in_chapter=last_in_chapter, avoid=avoid)
+    p = _guard(p, shot, item, measured, size=size, dur=dur, zmax=zmax, aspect=aspect, avoid=avoid)
+    no_zoom = shot.get("no_zoom") is True or item.get("no_zoom") is True
+    p["exempt"] = None
+    if p.get("motives") == ["REVEAL"] and (no_zoom or zmax < PUSH_MIN_Z):
+        p["exempt"] = ("no_zoom: a pan at one scale, never a push (A47)" if no_zoom else
+                       f"the softness cap (z {zmax:.2f}) leaves no room to push (A41)")
+    return p
+
+
+def _guard(p: dict, shot: dict, item: dict, measured, *, size, dur: float, zmax: float, aspect: float,
+           avoid=None) -> dict:
+    """``plan_shot``'s truth guard (A7)."""
     folk = T.people_of(item, kind=shot.get("kind", "archive_still"))
     must = [T.roi_box(r) for r in T.must_show_regions(item) if T.roi_box(r) is not None]
     chk = check_people(p["stops"], dur, size, aspect, zmax, folk, must)
@@ -473,11 +594,12 @@ def _plan_shot(shot: dict, item: dict, measured: dict | None, words: list[dict],
                       "kind": c["region"]["kind"], "by": c["by"]} for c in nm["cues"]],
            "ask_writer": nm["ask_writer"], "measured": measured is not None}
 
-    def result(stops, shot_kind, motive, why, target=None, cue=None, legs=0, motives=()):
+    def result(stops, shot_kind, motive, why, target=None, cue=None, legs=0, motives=(), on_word=None):
         tl = T.build(stops, dur, size, aspect, zmax, no_zoom=no_zoom)
         end = tl["stops"][-1]
         kind = target["kind"] if target is not None else None
         out.update(shot=shot_kind, motive=motive, why=why, stops=stops, legs=legs, motives=list(motives),
+                   on_word=on_word,
                    size=size_of(end["z"], kind if (kind == "text" and end["z"] > WIDE_MAX) else None),
                    target=None if target is None else {"name": target.get("name"), "kind": kind,
                                                        "box": [round(v, 4) for v in target["box"]],
@@ -494,6 +616,59 @@ def _plan_shot(shot: dict, item: dict, measured: dict | None, words: list[dict],
         aim = toward_box or face_aim(measured) or (faces[0] if faces else (sal["box"] if sal else None))
         return reveal_stops(size, aspect, dur, aim)
 
+    def coverage(why, target=None, cue=None):
+        """The whole picture must be seen (A7): REVEAL, then ARRIVE on the subject when there is one and time for
+        both legs (the pan across, then the rest on who or what the sentence is about); else the plain sweep. The
+        subject is the first of these the camera can truly push to (z >= PUSH_MIN_Z): the named region itself, the
+        face inside it, the best face, a located person's head, then the picture's strongest saliency peak (a
+        detail)."""
+        cands = []
+        if target is not None:
+            if target["kind"] in T.PERSON_KINDS or target["kind"] == "group":
+                fa_ = face_aim(measured, target["box"])
+                if fa_ is not None and _inside(fa_, target["box"], 0.6):
+                    cands.append((fa_, "face", True))
+            cands.append((target["box"], target["kind"], True))
+            # a named region too big to push into: what inside it can be (its heads, its strongest details)
+            cands += [(T.head_box(q), "face", True) for q in T.person_regions(item)
+                      if _inside(q["box"], target["box"], 0.6)]
+            cands += [(detail_box(pk), "object", True) for pk in detail_peaks(measured, target["box"])]
+        fa = face_aim(measured)
+        if fa is not None:
+            cands.append((fa, "face", False))
+        for q in sorted(T.person_regions(item), key=lambda q: -T._area(q["box"])):
+            cands.append((T.head_box(q), "face", False))
+        for pk in detail_peaks(measured):
+            cands.append((detail_box(pk), "object", False))
+        how = "no subject to come to rest on"
+        for aim, kind, is_target in cands:
+            person_ = kind in T.PERSON_KINDS or kind == "group"
+            zl_ = 1.0 if no_zoom else (min(zmax, face_cap) if person_ else zmax)
+            cue_ = cue if is_target else None
+            lead_ = (M.CINE["anchor_estimated_lead_s"] if person_ and cue_ is not None and not cue_.get("measured")
+                     else ARRIVE_LEAD_S)
+            st, how = reveal_arrive_stops(size, aspect, dur, aim, zl_, record=record or kind == "text",
+                                          kind=kind if kind in T.KINDS else "object",
+                                          cue_t=None if cue_ is None else cue_["t"], lead=lead_)
+            if st is None or not ok(st):
+                continue
+            if cue_ is not None:
+                cue_["lead_s"] = lead_
+            on_word = how == "on the word" if cue_ is not None else (False if cue is not None else None)
+            tgt = (target if is_target else
+                   {"kind": kind, "box": aim, "name": "face" if kind == "face" else "detail",
+                    "src": "yunet" if kind == "face" else "saliency"})
+            return result(st, "MOVE", "REVEAL", f"{why}; the whole picture is seen end to end, then the camera "
+                          f"comes to rest on the {'named ' if is_target else ''}{kind} ({how})", target=tgt,
+                          cue=cue_ if cue_ is not None else cue, legs=2, motives=("REVEAL", "ARRIVE"),
+                          on_word=on_word)
+        st = coverage_stops(None if target is None else target["box"])
+        if st is not None and ok(st):
+            return result(st, "MOVE", "REVEAL", f"{why}; everyone in it is seen only end to end: one sweep "
+                          f"toward {'it' if target is not None else 'the face'} ({how})", target=target, cue=cue,
+                          legs=1, motives=("REVEAL",))
+        return None
+
     need_cover = not ok([_stop(hold, 0.0, "HOLD")])
 
     # 1. Nothing named (or the writer must say who): HOLD; a portrait rests at its face's end; a picture that
@@ -501,10 +676,9 @@ def _plan_shot(shot: dict, item: dict, measured: dict | None, words: list[dict],
     if not nm["cues"]:
         why = nm["why"]
         if need_cover and ends is not None:
-            st = coverage_stops()
-            if ok(st):
-                return result(st, "MOVE", "REVEAL", f"{why}; everyone in it is seen only end to end: one sweep "
-                              "toward the face", legs=1, motives=("REVEAL",))
+            r_ = coverage(why)
+            if r_ is not None:
+                return r_
         if T.long_axis(size, aspect) == "y" and faces and not need_cover:
             rest_at = place_pose(faces, size, aspect, hold)
             return result([_stop(rest_at, 0.0, "HOLD")], "HOLD", None, f"{why}: a portrait rests at its face's end")
@@ -535,11 +709,42 @@ def _plan_shot(shot: dict, item: dict, measured: dict | None, words: list[dict],
             return {k: q[k] for k in ("z", "x", "y")}
         end = pose_at(zl)
         start = dict(hold)
+        if end["z"] < PUSH_MIN_Z and not no_zoom:
+            # the named region fills the frame: the push comes to rest on what in it can be pushed to (its face, a
+            # head, its strongest detail); with none, the shot rests on the region itself (below)
+            subs = [face_aim(measured, g["box"])] if person or g["kind"] == "group" else []
+            subs += [T.head_box(q) for q in T.person_regions(item) if _inside(q["box"], g["box"], 0.6)]
+            subs += [detail_box(pk) for pk in detail_peaks(measured, g["box"])]
+            for sb in [b for b in subs if b is not None and _inside(b, g["box"], 0.6)]:
+                kind_ = "face" if (person or g["kind"] == "group") else "object"
+                zl2 = min(zmax, face_cap) if kind_ == "face" else zmax
+                q = T.end_pose({"box": sb, "kind": kind_}, size, aspect, zl2, record=record)
+                if q["z"] >= PUSH_MIN_Z:
+                    sub_box = sb
+
+                    def pose_at(z, sub_box=sub_box, kind_=kind_):
+                        q2 = T.end_pose({"box": sub_box, "kind": kind_}, size, aspect, z, record=record)
+                        return {k: q2[k] for k in ("z", "x", "y")}
+                    zl = zl2
+                    end = pose_at(zl)
+                    break
+            else:
+                rest_on = T.settle({"z": 1.0, "x": end["x"], "y": end["y"]}, size, aspect)
+                if ok([_stop(rest_on, 0.0, "HOLD")]):
+                    return result([_stop(rest_on, 0.0, "HOLD")], "HOLD", None,
+                                  f"{cue['word']!r} names a {g['kind']} that fills the frame: the shot rests on it",
+                                  target=g, cue=cue)
     lead = (M.CINE["anchor_estimated_lead_s"] if (person and not cue.get("measured")) else ARRIVE_LEAD_S)
     cue["lead_s"] = lead
     arrive = max(0.0, min(dur, cue["t"] - lead))
     dist = T._leg_dist(start, end, size, aspect)
     if dist[0] < 1e-6 and dist[1] < 1e-6:
+        if not ok([_stop(end, 0.0, "HOLD")]) and ends is not None:
+            # the rest frames the subject but not everyone (A7): across the picture, then onto it
+            r_ = coverage(f"{cue['word']!r} names a {g['kind']}, but the whole picture must be seen", target=g,
+                          cue=cue)
+            if r_ is not None:
+                return r_
         return result([_stop(end, 0.0, "HOLD")], "HOLD", None,
                       f"{cue['word']!r} names what the rest already frames", target=g, cue=cue)
     want = leg_time(start, end, size, aspect)
@@ -561,11 +766,10 @@ def _plan_shot(shot: dict, item: dict, measured: dict | None, words: list[dict],
     # truth first (A7): the move must still show everyone; else the REVEAL sweep, or the plain hold
     if not ok(stops):
         if ends is not None:
-            st = coverage_stops(g["box"])
-            if ok(st):
-                return result(st, "MOVE", "REVEAL", f"{cue['word']!r} names a {g['kind']}, but everyone in the "
-                              "picture is seen only end to end: one sweep toward it", target=g, cue=cue, legs=1,
-                              motives=("REVEAL",))
+            r_ = coverage(f"{cue['word']!r} names a {g['kind']}, but the whole picture must be seen", target=g,
+                          cue=cue)
+            if r_ is not None:
+                return r_
         return result([_stop(hold, 0.0, "HOLD")], "HOLD", None, f"{cue['word']!r} names a {g['kind']}, but a move "
                       "onto it would leave someone unseen: held wide", target=g, cue=cue)
     if len(stops) == 1:
@@ -722,8 +926,11 @@ def grammar_lints(tl: dict, plan: dict | None, *, authored: bool) -> list[dict]:
                     "evidence": {"segments": [g["kind"] for g in tl["segments"]],
                                  "fix": None if not moving else "a HOLD rests: no creep, no drift"}})
     cue = plan.get("cue")
-    if cue is not None and plan["shot"] == "MOVE" and plan.get("motive") in ("ARRIVE", "ESTABLISH") and legs:
-        land = next((g["t1"] for g in legs if g["t1"] >= 0), None)
+    arrives = plan.get("motive") in ("ARRIVE", "ESTABLISH") or (
+        (plan.get("motives") or [])[-1:] == ["ARRIVE"] and plan.get("on_word") is not False)
+    if cue is not None and plan["shot"] == "MOVE" and arrives and legs:
+        # the leg that arrives: the first for a single ARRIVE, the last after a REVEAL across the picture
+        land = legs[-1]["t1"] if plan.get("motive") == "REVEAL" else legs[0]["t1"]
         onset = cue["t"]
         tol = ARRIVE_TOL_S + max(0.0, (cue.get("lead_s") or 0.0) - ARRIVE_LEAD_S)
         okw = land is not None and abs(land - onset) <= tol + 1e-6
@@ -749,26 +956,34 @@ def grammar_lints(tl: dict, plan: dict | None, *, authored: bool) -> list[dict]:
 
 def camera_mix(plans: list[dict]) -> dict:
     """R-C10 (guidance, per film): HOLD or a single slow push on >= 25% of the planned stills; flat pans at the
-    fill <= 20%; end poses that never left the whole <= 10%."""
+    fill <= 20%; moves that start and end on the whole picture <= 10% (a HOLD is a rest, never counted as one).
+    A still the law keeps flat (``exempt``: ``no_zoom``, A47, or a softness cap with no room to push, A41) is no
+    choice of the planner's: it is reported and left out of the shares."""
+    exempt = [p for p in plans if p.get("exempt")]
+    plans = [p for p in plans if not p.get("exempt")]
     n = len(plans)
     if not n:
-        return {"ok": True, "stills": 0}
+        return {"ok": True, "stills": 0, "exempt": len(exempt)}
     calm = sum(1 for p in plans if p["shot"] == "HOLD" or (p["legs"] == 1 and p.get("motive") in ("ARRIVE", "ESTABLISH")))
     flat = sum(1 for p in plans if p.get("flat_pan"))
     whole = sum(1 for p in plans if p.get("whole_whole"))
     ok = calm / n >= 0.25 and flat / n <= 0.20 and whole / n <= 0.10
-    return {"ok": ok, "stills": n, "hold_or_push": round(calm / n, 3), "flat_pans": round(flat / n, 3),
+    return {"ok": ok, "stills": n, "exempt": len(exempt), "hold_or_push": round(calm / n, 3),
+            "flat_pans": round(flat / n, 3),
             "whole_whole": round(whole / n, 3), "guides": {"hold_or_push_min": 0.25, "flat_pans_max": 0.20,
                                                           "whole_whole_max": 0.10}}
 
 
-def mix_flags(tl: dict) -> dict:
-    """For ``camera_mix``: a flat pan at the fill (a move at z 1 start and end), and whole-to-whole."""
+def mix_flags(tl: dict, plan: dict | None = None) -> dict:
+    """For ``camera_mix``: a flat pan at the fill (a move at z 1 start and end), whole-to-whole (a move that starts
+    and ends on the fill; a HOLD has no move, so it is a rest and never counted), and ``exempt`` when the plan says
+    the law kept the move flat."""
     st = tl["stops"]
     legs = [g for g in drawn_legs(tl) if g["kind"] == "move"]
     flat = bool(legs) and all(abs(s["z"] - 1.0) < 0.02 for s in (st[0], st[-1]))
     return {"flat_pan": flat and any(math.hypot(*g["pan"]) >= LEG_MIN_PAN for g in legs),
-            "whole_whole": bool(legs) and abs(st[0]["z"] - 1.0) < 0.02 and abs(st[-1]["z"] - 1.0) < 0.02}
+            "whole_whole": bool(legs) and abs(st[0]["z"] - 1.0) < 0.02 and abs(st[-1]["z"] - 1.0) < 0.02,
+            "exempt": (plan or {}).get("exempt")}
 
 
 # --------------------------------------------------------------------------
