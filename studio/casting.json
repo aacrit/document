@@ -1,0 +1,1516 @@
+{
+ "_note": "GRAMMAR 6.2 refined, casting (founder ruling 2026-12-07): one voice per real person across every film, built from a written description on a free local open-licence model with a fixed seed, never from any real person's audio. Linted by studio/engine/casting.py (casting). Written by the casting engineer's export from the measured casting (SQUIM MOS, CommonAccent posterior, checkd word check).",
+ "schema": "casting/1",
+ "engines": {
+  "qwen3-tts": {
+   "licence": "Apache-2.0",
+   "models": [
+    "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign",
+    "Qwen/Qwen3-TTS-12Hz-0.6B-Base"
+   ],
+   "runs": "local, GPU"
+  },
+  "kokoro": {
+   "licence": "Apache-2.0",
+   "models": [
+    "hexgrad/Kokoro-82M"
+   ],
+   "runs": "local, CPU",
+   "note": "the earlier readers; superseded where a person is cast"
+  }
+ },
+ "people": {
+  "reginald-sorensen": {
+   "name": "Reginald Sorensen",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1891,
+   "age_at_time": 55,
+   "accent": "southern English, educated",
+   "region": null,
+   "register": "a Labour backbencher putting a pointed question to a minister",
+   "films": {
+    "partition-of-india": "sp-reginald-sorensen"
+   },
+   "voice": {
+    "id": "qwen3-tts:reginald-sorensen:20724",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 20724,
+    "description": "A man in his mid fifties, speaking with a natural southern English, educated accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: a Labour backbencher putting a pointed question to a minister. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "arthur-henderson": {
+   "name": "Arthur Henderson",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1893,
+   "age_at_time": 53,
+   "accent": "educated English, faintly northern",
+   "region": null,
+   "register": "a junior minister answering at the despatch box, careful and guarded",
+   "films": {
+    "partition-of-india": "sp-arthur-henderson"
+   },
+   "voice": {
+    "id": "qwen3-tts:arthur-henderson:6242",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 6242,
+    "description": "A man in his early fifties, speaking with a natural educated English, faintly northern accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: a junior minister answering at the despatch box, careful and guarded. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "m-k-gandhi": {
+   "name": "M. K. Gandhi",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1869,
+   "age_at_time": 77,
+   "accent": "Gujarati-inflected Indian English",
+   "region": "Gujarat",
+   "register": "an elderly writer's calm, gentle, plain reflection",
+   "films": {
+    "partition-of-india": "sp-m-k-gandhi"
+   },
+   "voice": {
+    "id": "qwen3-tts:m-k-gandhi:36731",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 36731,
+    "description": "A man in his late seventies, speaking English with a natural, unexaggerated Gujarati-inflected Indian English accent, as an educated person from Gujarat of the 1940s would; fluent and native-sounding, never a caricature. An older, slightly thinner but clear speaking voice. Register: an elderly writer's calm, gentle, plain reflection. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "mountbatten": {
+   "name": "Lord Mountbatten",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1900,
+   "age_at_time": 47,
+   "accent": "clipped upper-class English, naval officer",
+   "region": null,
+   "register": "a viceroy recalling a decision, brisk and assured",
+   "films": {
+    "partition-of-india": "sp-mountbatten"
+   },
+   "voice": {
+    "id": "qwen3-tts:mountbatten:16309",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 16309,
+    "description": "A man in his late forties, speaking with a natural clipped upper-class English, naval officer accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: a viceroy recalling a decision, brisk and assured. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "butler": {
+   "name": "R. A. Butler",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1902,
+   "age_at_time": 45,
+   "accent": "upper-class English, Cambridge",
+   "region": null,
+   "register": "a parliamentarian speaking with quiet personal feeling",
+   "films": {
+    "partition-of-india": "sp-butler"
+   },
+   "voice": {
+    "id": "qwen3-tts:butler:17668",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 17668,
+    "description": "A man in his mid forties, speaking with a natural upper-class English, Cambridge accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: a parliamentarian speaking with quiet personal feeling. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "baldev-singh": {
+   "name": "Baldev Singh",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1902,
+   "age_at_time": 45,
+   "accent": "Punjabi-inflected Indian English",
+   "region": "Punjab (Sikh)",
+   "register": "a Sikh minister's sober public statement",
+   "films": {
+    "partition-of-india": "sp-baldev-singh"
+   },
+   "voice": {
+    "id": "qwen3-tts:baldev-singh:10295",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 10295,
+    "description": "A man in his mid forties, speaking English with a natural, unexaggerated Punjabi-inflected Indian English accent, as an educated person from Punjab (Sikh) of the 1940s would; fluent and native-sounding, never a caricature. A natural, resonant speaking voice. Register: a Sikh minister's sober public statement. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "teja-singh": {
+   "name": "Teja Singh",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1889,
+   "age_at_time": 58,
+   "accent": "Punjabi-inflected Indian English",
+   "region": "Punjab (Sikh)",
+   "register": "a senior Sikh judge's formal written opinion",
+   "films": {
+    "partition-of-india": "sp-teja-singh"
+   },
+   "voice": {
+    "id": "qwen3-tts:teja-singh:1879",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 1879,
+    "description": "A man in his late fifties, speaking English with a natural, unexaggerated Punjabi-inflected Indian English accent, as an educated person from Punjab (Sikh) of the 1940s would; fluent and native-sounding, never a caricature. A natural, resonant speaking voice. Register: a senior Sikh judge's formal written opinion. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "radcliffe": {
+   "name": "Cyril Radcliffe",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1899,
+   "age_at_time": 48,
+   "accent": "precise educated English, a barrister",
+   "region": null,
+   "register": "a judge's dry, measured written award",
+   "films": {
+    "partition-of-india": "sp-radcliffe"
+   },
+   "voice": {
+    "id": "qwen3-tts:radcliffe:86331",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 86331,
+    "description": "A man in his late forties, speaking with a natural precise educated English, a barrister accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: a judge's dry, measured written award. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "jinnah": {
+   "name": "Muhammad Ali Jinnah",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1876,
+   "age_at_time": 71,
+   "accent": "anglicised South Asian English of a London-trained barrister",
+   "region": "Karachi / Bombay",
+   "register": "an elderly statesman's crisp, deliberate address",
+   "films": {
+    "partition-of-india": "sp-jinnah"
+   },
+   "voice": {
+    "id": "qwen3-tts:jinnah:53858",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 53858,
+    "description": "A man in his early seventies, speaking English with a natural, unexaggerated anglicised South Asian English of a London-trained barrister accent, as an educated person from Karachi / Bombay of the 1940s would; fluent and native-sounding, never a caricature. An older, slightly thinner but clear speaking voice. Register: an elderly statesman's crisp, deliberate address. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "nehru": {
+   "name": "Jawaharlal Nehru",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1889,
+   "age_at_time": 58,
+   "accent": "cultured, anglicised North Indian English",
+   "region": "Allahabad",
+   "register": "a prime minister's reflective address to an assembly",
+   "films": {
+    "partition-of-india": "sp-nehru"
+   },
+   "note": "A real recording of Nehru plays as itself (AIR 1947); the AI voice reads his other words and is not modelled on it.",
+   "voice": {
+    "id": "qwen3-tts:nehru:99549",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 99549,
+    "description": "A man in his late fifties, speaking English with a natural, unexaggerated cultured, anglicised North Indian English accent, as an educated person from Allahabad of the 1940s would; fluent and native-sounding, never a caricature. A natural, resonant speaking voice. Register: a prime minister's reflective address to an assembly. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "evan-jenkins": {
+   "name": "Sir Evan Jenkins",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1896,
+   "age_at_time": 51,
+   "accent": "educated English, a senior civil servant",
+   "region": null,
+   "register": "a provincial governor's terse official report",
+   "films": {
+    "partition-of-india": "sp-jenkins"
+   },
+   "voice": {
+    "id": "qwen3-tts:evan-jenkins:89170",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 89170,
+    "description": "A man in his early fifties, speaking with a natural educated English, a senior civil servant accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: a provincial governor's terse official report. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "renuka-ray": {
+   "name": "Renuka Ray",
+   "gender": "f",
+   "gender_basis": "cast",
+   "born": 1904,
+   "age_at_time": 43,
+   "accent": "Bengali-inflected Indian English",
+   "region": "Bengal",
+   "register": "an assembly member's articulate, firm speech",
+   "films": {
+    "partition-of-india": "sp-renuka-ray"
+   },
+   "voice": {
+    "id": "qwen3-tts:renuka-ray:91698",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "f",
+    "reference_audio": "synthetic",
+    "seed": 91698,
+    "description": "A woman in her early forties, speaking English with a natural, unexaggerated Bengali-inflected Indian English accent, as an educated person from Bengal of the 1940s would; fluent and native-sounding, never a caricature. A warm, natural speaking voice. Register: an assembly member's articulate, firm speech. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "noel-baker": {
+   "name": "Philip Noel-Baker",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1889,
+   "age_at_time": 58,
+   "accent": "educated southern English",
+   "region": null,
+   "register": "a secretary of state's earnest statement to the House",
+   "films": {
+    "partition-of-india": "sp-noel-baker"
+   },
+   "voice": {
+    "id": "qwen3-tts:noel-baker:6040",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 6040,
+    "description": "A man in his late fifties, speaking with a natural educated southern English accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: a secretary of state's earnest statement to the House. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "sucheta-kripalani": {
+   "name": "Sucheta Kripalani",
+   "gender": "f",
+   "gender_basis": "cast",
+   "born": 1908,
+   "age_at_time": 39,
+   "accent": "North Indian English",
+   "region": "Punjab / United Provinces",
+   "register": "an assembly member describing relief work, earnest and compassionate",
+   "films": {
+    "partition-of-india": "sp-sucheta-kripalani"
+   },
+   "voice": {
+    "id": "qwen3-tts:sucheta-kripalani:55201",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "f",
+    "reference_audio": "synthetic",
+    "seed": 55201,
+    "description": "A woman in her late thirties, speaking English with a natural, unexaggerated North Indian English accent, as an educated person from Punjab / United Provinces of the 1940s would; fluent and native-sounding, never a caricature. A warm, natural speaking voice. Register: an assembly member describing relief work, earnest and compassionate. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "upendranath-barman": {
+   "name": "Upendranath Barman",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1899,
+   "age_at_time": 49,
+   "accent": "Bengali-inflected Indian English",
+   "region": "North Bengal",
+   "register": "an assembly member's pressing question",
+   "films": {
+    "partition-of-india": "sp-upendranath-barman"
+   },
+   "voice": {
+    "id": "qwen3-tts:upendranath-barman:97159",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 97159,
+    "description": "A man in his late forties, speaking English with a natural, unexaggerated Bengali-inflected Indian English accent, as an educated person from North Bengal of the 1940s would; fluent and native-sounding, never a caricature. A natural, resonant speaking voice. Register: an assembly member's pressing question. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "k-c-neogy": {
+   "name": "K. C. Neogy",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1888,
+   "age_at_time": 60,
+   "accent": "Bengali-inflected Indian English",
+   "region": "Bengal",
+   "register": "a minister's guarded, measured answer",
+   "films": {
+    "partition-of-india": "sp-k-c-neogy"
+   },
+   "voice": {
+    "id": "qwen3-tts:k-c-neogy:94094",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 94094,
+    "description": "A man in his early sixties, speaking English with a natural, unexaggerated Bengali-inflected Indian English accent, as an educated person from Bengal of the 1940s would; fluent and native-sounding, never a caricature. A natural, resonant speaking voice. Register: a minister's guarded, measured answer. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "aizaz-rasul": {
+   "name": "Begum Aizaz Rasul",
+   "gender": "f",
+   "gender_basis": "cast",
+   "born": 1908,
+   "age_at_time": 40,
+   "accent": "refined Urdu-inflected North Indian English",
+   "region": "Lahore / United Provinces",
+   "register": "an assembly member's composed, pointed speech",
+   "films": {
+    "partition-of-india": "sp-aizaz-rasul"
+   },
+   "voice": {
+    "id": "qwen3-tts:aizaz-rasul:29299",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "f",
+    "reference_audio": "synthetic",
+    "seed": 29299,
+    "description": "A woman in her early forties, speaking English with a natural, unexaggerated refined Urdu-inflected North Indian English accent, as an educated person from Lahore / United Provinces of the 1940s would; fluent and native-sounding, never a caricature. A warm, natural speaking voice. Register: an assembly member's composed, pointed speech. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "fatima-jinnah": {
+   "name": "Fatima Jinnah",
+   "gender": "f",
+   "gender_basis": "cast",
+   "born": 1893,
+   "age_at_time": 55,
+   "accent": "Urdu- and Gujarati-inflected Pakistani English",
+   "region": "Karachi",
+   "register": "a public speech to women, dignified and resolute",
+   "films": {
+    "partition-of-india": "sp-fatima-jinnah"
+   },
+   "voice": {
+    "id": "qwen3-tts:fatima-jinnah:39141",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "f",
+    "reference_audio": "synthetic",
+    "seed": 39141,
+    "description": "A woman in her mid fifties, speaking English with a natural, unexaggerated Urdu- and Gujarati-inflected Pakistani English accent, as an educated person from Karachi of the 1940s would; fluent and native-sounding, never a caricature. A warm, natural speaking voice. Register: a public speech to women, dignified and resolute. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "g-d-khosla": {
+   "name": "G. D. Khosla",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1901,
+   "age_at_time": 48,
+   "accent": "Punjabi-inflected Indian English",
+   "region": "Punjab",
+   "register": "a judge's formal written estimate",
+   "films": {
+    "partition-of-india": "sp-khosla"
+   },
+   "voice": {
+    "id": "qwen3-tts:g-d-khosla:3282",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 3282,
+    "description": "A man in his late forties, speaking English with a natural, unexaggerated Punjabi-inflected Indian English accent, as an educated person from Punjab of the 1940s would; fluent and native-sounding, never a caricature. A natural, resonant speaking voice. Register: a judge's formal written estimate. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "jaspat-roy-kapoor": {
+   "name": "Jaspat Roy Kapoor",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1896,
+   "age_at_time": 53,
+   "accent": "Hindi-inflected North Indian English",
+   "region": "United Provinces",
+   "register": "an assembly member's blunt legal argument",
+   "films": {
+    "partition-of-india": "sp-jaspat-roy-kapoor"
+   },
+   "voice": {
+    "id": "qwen3-tts:jaspat-roy-kapoor:74247",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 74247,
+    "description": "A man in his early fifties, speaking English with a natural, unexaggerated Hindi-inflected North Indian English accent, as an educated person from United Provinces of the 1940s would; fluent and native-sounding, never a caricature. A natural, resonant speaking voice. Register: an assembly member's blunt legal argument. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "g-durgabai": {
+   "name": "G. Durgabai",
+   "gender": "f",
+   "gender_basis": "cast",
+   "born": 1909,
+   "age_at_time": 40,
+   "accent": "Telugu-inflected South Indian English",
+   "region": "Madras (Andhra)",
+   "register": "a social worker and member's brisk, firm argument",
+   "films": {
+    "partition-of-india": "sp-g-durgabai"
+   },
+   "voice": {
+    "id": "qwen3-tts:g-durgabai:53565",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "f",
+    "reference_audio": "synthetic",
+    "seed": 53565,
+    "description": "A woman in her early forties, speaking English with a natural, unexaggerated Telugu-inflected South Indian English accent, as an educated person from Madras (Andhra) of the 1940s would; fluent and native-sounding, never a caricature. A warm, natural speaking voice. Register: a social worker and member's brisk, firm argument. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "rohini-kumar-chaudhuri": {
+   "name": "Rohini Kumar Chaudhuri",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1889,
+   "age_at_time": 60,
+   "accent": "Assamese-inflected Indian English",
+   "region": "Assam",
+   "register": "an older member's sharp interjection",
+   "films": {
+    "partition-of-india": "sp-rohini-kumar-chaudhuri"
+   },
+   "voice": {
+    "id": "qwen3-tts:rohini-kumar-chaudhuri:69704",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 69704,
+    "description": "A man in his early sixties, speaking English with a natural, unexaggerated Assamese-inflected Indian English accent, as an educated person from Assam of the 1940s would; fluent and native-sounding, never a caricature. A natural, resonant speaking voice. Register: an older member's sharp interjection. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "an-honourable-member": {
+   "name": "An Honourable Member",
+   "gender": "m",
+   "gender_basis": "unrecorded",
+   "unnamed": true,
+   "born": null,
+   "age_at_time": null,
+   "accent": "Indian English",
+   "region": null,
+   "register": "a brief interjection from the floor",
+   "films": {
+    "partition-of-india": "sp-an-honourable-member"
+   },
+   "voice": {
+    "id": "qwen3-tts:an-honourable-member:32033",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 32033,
+    "description": "A man middle-aged, speaking English with a natural, unexaggerated Indian English accent, as an educated person of the 1940s would; fluent and native-sounding, never a caricature. A natural, resonant speaking voice. Register: a brief interjection from the floor. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "purnima-banerji": {
+   "name": "Purnima Banerji",
+   "gender": "f",
+   "gender_basis": "cast",
+   "born": 1911,
+   "age_at_time": 38,
+   "accent": "Bengali-inflected Indian English",
+   "region": "Bengal / United Provinces",
+   "register": "a younger member's earnest plea",
+   "films": {
+    "partition-of-india": "sp-purnima-banerji"
+   },
+   "voice": {
+    "id": "qwen3-tts:purnima-banerji:33618",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "f",
+    "reference_audio": "synthetic",
+    "seed": 33618,
+    "description": "A woman in her late thirties, speaking English with a natural, unexaggerated Bengali-inflected Indian English accent, as an educated person from Bengal / United Provinces of the 1940s would; fluent and native-sounding, never a caricature. A warm, natural speaking voice. Register: a younger member's earnest plea. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "ammu-swaminadhan": {
+   "name": "Ammu Swaminadhan",
+   "gender": "f",
+   "gender_basis": "cast",
+   "born": 1894,
+   "age_at_time": 55,
+   "accent": "Malayali-inflected South Indian English",
+   "region": "Kerala (Madras)",
+   "register": "a senior member's firm, practical speech",
+   "films": {
+    "partition-of-india": "sp-ammu-swaminadhan"
+   },
+   "voice": {
+    "id": "qwen3-tts:ammu-swaminadhan:15927",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "f",
+    "reference_audio": "synthetic",
+    "seed": 15927,
+    "description": "A woman in her mid fifties, speaking English with a natural, unexaggerated Malayali-inflected South Indian English accent, as an educated person from Kerala (Madras) of the 1940s would; fluent and native-sounding, never a caricature. A warm, natural speaking voice. Register: a senior member's firm, practical speech. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "n-gopalaswami-ayyangar": {
+   "name": "N. Gopalaswami Ayyangar",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1882,
+   "age_at_time": 67,
+   "accent": "Tamil-inflected South Indian English",
+   "region": "Madras (Tamil)",
+   "register": "an elderly minister in charge of a bill, formal and patient",
+   "films": {
+    "partition-of-india": "sp-n-gopalaswami-ayyangar"
+   },
+   "voice": {
+    "id": "qwen3-tts:n-gopalaswami-ayyangar:69117",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 69117,
+    "description": "A man in his late sixties, speaking English with a natural, unexaggerated Tamil-inflected South Indian English accent, as an educated person from Madras (Tamil) of the 1940s would; fluent and native-sounding, never a caricature. A natural, resonant speaking voice. Register: an elderly minister in charge of a bill, formal and patient. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "thakur-das-bhargava": {
+   "name": "Thakur Das Bhargava",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1886,
+   "age_at_time": 63,
+   "accent": "Punjabi-inflected North Indian English",
+   "region": "East Punjab",
+   "register": "an older member's emphatic, vivid argument",
+   "films": {
+    "partition-of-india": "sp-thakur-das-bhargava"
+   },
+   "voice": {
+    "id": "qwen3-tts:thakur-das-bhargava:65352",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 65352,
+    "description": "A man in his early sixties, speaking English with a natural, unexaggerated Punjabi-inflected North Indian English accent, as an educated person from East Punjab of the 1940s would; fluent and native-sounding, never a caricature. A natural, resonant speaking voice. Register: an older member's emphatic, vivid argument. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "some-honourable-members": {
+   "name": "Some Honourable Members",
+   "gender": "m",
+   "gender_basis": "unrecorded",
+   "unnamed": true,
+   "born": null,
+   "age_at_time": null,
+   "accent": "Indian English",
+   "region": null,
+   "register": "a short call from the benches",
+   "films": {
+    "partition-of-india": "sp-some-honourable-members"
+   },
+   "voice": {
+    "id": "qwen3-tts:some-honourable-members:61525",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 61525,
+    "description": "A man middle-aged, speaking English with a natural, unexaggerated Indian English accent, as an educated person of the 1940s would; fluent and native-sounding, never a caricature. A natural, resonant speaking voice. Register: a short call from the benches. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "g-v-mavalankar": {
+   "name": "G. V. Mavalankar",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1888,
+   "age_at_time": 61,
+   "accent": "Marathi-inflected Indian English",
+   "region": "Bombay (Maharashtra)",
+   "register": "the Speaker's calm procedural authority",
+   "films": {
+    "partition-of-india": "sp-g-v-mavalankar"
+   },
+   "voice": {
+    "id": "qwen3-tts:g-v-mavalankar:49323",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 49323,
+    "description": "A man in his early sixties, speaking English with a natural, unexaggerated Marathi-inflected Indian English accent, as an educated person from Bombay (Maharashtra) of the 1940s would; fluent and native-sounding, never a caricature. A natural, resonant speaking voice. Register: the Speaker's calm procedural authority. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "loy-henderson": {
+   "name": "Loy Henderson",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1892,
+   "age_at_time": 58,
+   "accent": "General American, Midwestern",
+   "region": null,
+   "register": "an ambassador's sober diplomatic cable",
+   "films": {
+    "partition-of-india": "sp-loy-henderson"
+   },
+   "voice": {
+    "id": "qwen3-tts:loy-henderson:95065",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 95065,
+    "description": "A man in his late fifties, speaking with a natural General American, Midwestern accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: an ambassador's sober diplomatic cable. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "a-c-guha": {
+   "name": "A. C. Guha",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1892,
+   "age_at_time": 58,
+   "accent": "Bengali-inflected Indian English",
+   "region": "West Bengal",
+   "register": "a member's pointed question",
+   "films": {
+    "partition-of-india": "sp-a-c-guha"
+   },
+   "voice": {
+    "id": "qwen3-tts:a-c-guha:17226",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 17226,
+    "description": "A man in his late fifties, speaking English with a natural, unexaggerated Bengali-inflected Indian English accent, as an educated person from West Bengal of the 1950s would; fluent and native-sounding, never a caricature. A natural, resonant speaking voice. Register: a member's pointed question. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "h-v-kamath": {
+   "name": "H. V. Kamath",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1907,
+   "age_at_time": 43,
+   "accent": "Konkani-inflected South Indian English",
+   "region": "Mangalore / Central Provinces",
+   "register": "a sharp, persistent questioner",
+   "films": {
+    "partition-of-india": "sp-h-v-kamath"
+   },
+   "voice": {
+    "id": "qwen3-tts:h-v-kamath:6483",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 6483,
+    "description": "A man in his early forties, speaking English with a natural, unexaggerated Konkani-inflected South Indian English accent, as an educated person from Mangalore / Central Provinces of the 1950s would; fluent and native-sounding, never a caricature. A natural, resonant speaking voice. Register: a sharp, persistent questioner. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "majumdar": {
+   "name": "Majumdar",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": null,
+   "age_at_time": null,
+   "accent": "Bengali-inflected Indian English",
+   "region": "Bengal",
+   "register": "a member's follow-up question",
+   "films": {
+    "partition-of-india": "sp-majumdar"
+   },
+   "voice": {
+    "id": "qwen3-tts:majumdar:36215",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 36215,
+    "description": "A man middle-aged, speaking English with a natural, unexaggerated Bengali-inflected Indian English accent, as an educated person from Bengal of the 1950s would; fluent and native-sounding, never a caricature. A natural, resonant speaking voice. Register: a member's follow-up question. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "bernard-challenor": {
+   "name": "Bernard Challenor",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": null,
+   "age_at_time": null,
+   "accent": "General American",
+   "region": null,
+   "register": "a medical officer's plain field report",
+   "films": {
+    "smallpox-eradication": "sp-challenor"
+   },
+   "voice": {
+    "id": "qwen3-tts:bernard-challenor:58052",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 58052,
+    "description": "A man middle-aged, speaking with a natural General American accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: a medical officer's plain field report. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "cast",
+    "measured": {
+     "mos": 4.436,
+     "accent_class": "us",
+     "accent_posterior": 0.957,
+     "words_pass_rate": 1.0,
+     "f0_median_hz": 94.9,
+     "why": "MOS 4.436, us accent posterior 0.96, words 100% of 4 lines pass"
+    }
+   }
+  },
+  "l-s-s-omalley": {
+   "name": "L. S. S. O'Malley",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1874,
+   "age_at_time": 35,
+   "accent": "educated English, Indian Civil Service",
+   "region": null,
+   "register": "a gazetteer's dry descriptive prose",
+   "films": {
+    "smallpox-eradication": "sp-omalley"
+   },
+   "voice": {
+    "id": "qwen3-tts:l-s-s-omalley:92940",
+    "engine": "qwen3-tts",
+    "model": "hexgrad/Kokoro-82M speaks a reference paragraph in a regional-English voice or fixed blend (synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 92940,
+    "accent_reference": "br-m_bm_george0.8_am_puck.wav",
+    "description": "A man in his mid thirties, speaking with a natural educated English, Indian Civil Service accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: a gazetteer's dry descriptive prose. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "cast",
+    "measured": {
+     "mos": 4.41,
+     "accent_class": "england",
+     "accent_posterior": 0.971,
+     "words_pass_rate": 0.0,
+     "f0_median_hz": 123.1,
+     "why": "words passed on 0% of its lines; the rest are retaken in the release pass; MOS 4.41, england accent posterior 0.97, words 0% of 1 lines pass"
+    }
+   }
+  },
+  "phr-1954": {
+   "name": "Public Health Reports (unsigned note)",
+   "gender": "f",
+   "gender_basis": "unrecorded",
+   "unnamed": true,
+   "born": null,
+   "age_at_time": null,
+   "accent": "General American",
+   "region": null,
+   "register": "a journal's neutral descriptive note",
+   "films": {
+    "smallpox-eradication": "sp-phr-1954"
+   },
+   "voice": {
+    "id": "qwen3-tts:phr-1954:64280",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed + 7919); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "f",
+    "reference_audio": "synthetic",
+    "seed": 64280,
+    "description": "A woman middle-aged, speaking with a natural General American accent; native-sounding, never a caricature. A warm, natural speaking voice. Register: a journal's neutral descriptive note. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "cast",
+    "measured": {
+     "mos": 4.395,
+     "accent_class": "us",
+     "accent_posterior": 0.998,
+     "words_pass_rate": 1.0,
+     "f0_median_hz": 186.1,
+     "why": "MOS 4.395, us accent posterior 1.0, words 100% of 1 lines pass"
+    }
+   }
+  },
+  "samuel-johnson": {
+   "name": "Samuel Johnson",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1846,
+   "age_at_time": 75,
+   "accent": "educated British English, the nearest natural neutral (no natural Yoruba-inflected Nigerian English voice exists in these engines)",
+   "region": "Oyo",
+   "register": "a pastor and historian's dignified written account",
+   "films": {
+    "smallpox-eradication": "sp-johnson"
+   },
+   "voice": {
+    "id": "qwen3-tts:samuel-johnson:7462",
+    "engine": "qwen3-tts",
+    "model": "hexgrad/Kokoro-82M speaks a reference paragraph in a regional-English voice or fixed blend (synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 7462,
+    "accent_reference": "br-m_bm_george0.8_am_onyx.wav",
+    "description": "A man in his mid seventies, speaking with a natural educated British English, the nearest natural neutral (no natural Yoruba-inflected Nigerian English voice exists in these engines) accent; native-sounding, never a caricature. An older, slightly thinner but clear speaking voice. Register: a pastor and historian's dignified written account. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "cast",
+    "measured": {
+     "mos": 4.406,
+     "accent_class": "england",
+     "accent_posterior": 0.307,
+     "words_pass_rate": 1.0,
+     "f0_median_hz": 118.5,
+     "why": "no candidate renders a natural educated British English, the nearest natural neutral (no natural Yoruba-inflected Nigerian English voice exists in these engines) accent; the nearest natural neutral is cast; MOS 4.406, england accent posterior 0.31, words 100% of 1 lines pass"
+    }
+   }
+  },
+  "nigeria-medical": {
+   "name": "Medical Department, Nigeria",
+   "gender": "m",
+   "gender_basis": "unrecorded",
+   "unnamed": true,
+   "born": null,
+   "age_at_time": null,
+   "accent": "educated English, colonial service",
+   "region": null,
+   "register": "an annual report's official prose",
+   "films": {
+    "smallpox-eradication": "sp-nigeria-medical"
+   },
+   "voice": {
+    "id": "qwen3-tts:nigeria-medical:16017",
+    "engine": "qwen3-tts",
+    "model": "hexgrad/Kokoro-82M speaks a reference paragraph in a regional-English voice or fixed blend (synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 16017,
+    "accent_reference": "br-m_bm_lewis0.8_am_echo.wav",
+    "description": "A man middle-aged, speaking with a natural educated English, colonial service accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: an annual report's official prose. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "cast",
+    "measured": {
+     "mos": 4.474,
+     "accent_class": "england",
+     "accent_posterior": 1.0,
+     "words_pass_rate": 1.0,
+     "f0_median_hz": 96.2,
+     "why": "MOS 4.474, england accent posterior 1.0, words 100% of 2 lines pass"
+    }
+   }
+  },
+  "karan-singh": {
+   "name": "Karan Singh",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1931,
+   "age_at_time": 43,
+   "accent": "refined North Indian English",
+   "region": "Jammu and Kashmir",
+   "register": "a health minister answering in the Rajya Sabha",
+   "films": {
+    "smallpox-eradication": "sp-karan-singh"
+   },
+   "voice": {
+    "id": "qwen3-tts:karan-singh:78748",
+    "engine": "qwen3-tts",
+    "model": "hexgrad/Kokoro-82M speaks a reference paragraph in a regional-English voice or fixed blend (synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 78748,
+    "accent_reference": "in-m_hm_omega0.3_hm_psi_+1.0.wav",
+    "description": "A man in his early forties, speaking English with a natural, unexaggerated refined North Indian English accent, as an educated person from Jammu and Kashmir of the 1970s would; fluent and native-sounding, never a caricature. A natural, resonant speaking voice. Register: a health minister answering in the Rajya Sabha. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "cast",
+    "measured": {
+     "mos": 4.401,
+     "accent_class": "indian",
+     "accent_posterior": 0.994,
+     "words_pass_rate": 1.0,
+     "f0_median_hz": 131.8,
+     "why": "MOS 4.401, indian accent posterior 0.99, words 100% of 1 lines pass"
+    }
+   }
+  },
+  "n-g-goray": {
+   "name": "N. G. Goray",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1907,
+   "age_at_time": 67,
+   "accent": "Marathi-inflected Indian English",
+   "region": "Maharashtra",
+   "register": "an older member's exhortation",
+   "films": {
+    "smallpox-eradication": "sp-goray"
+   },
+   "voice": {
+    "id": "qwen3-tts:n-g-goray:19449",
+    "engine": "qwen3-tts",
+    "model": "hexgrad/Kokoro-82M speaks a reference paragraph in a regional-English voice or fixed blend (synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 19449,
+    "accent_reference": "in-m_hm_omega0.7_hm_psi.wav",
+    "description": "A man in his late sixties, speaking English with a natural, unexaggerated Marathi-inflected Indian English accent, as an educated person from Maharashtra of the 1970s would; fluent and native-sounding, never a caricature. A natural, resonant speaking voice. Register: an older member's exhortation. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "cast",
+    "measured": {
+     "mos": 4.418,
+     "accent_class": "indian",
+     "accent_posterior": 1.0,
+     "words_pass_rate": 0.0,
+     "f0_median_hz": 111.0,
+     "why": "words passed on 0% of its lines; the rest are retaken in the release pass; MOS 4.418, indian accent posterior 1.0, words 0% of 1 lines pass"
+    }
+   }
+  },
+  "education-gazette": {
+   "name": "Education Gazette (Bengal)",
+   "gender": "m",
+   "gender_basis": "unrecorded",
+   "unnamed": true,
+   "born": null,
+   "age_at_time": null,
+   "accent": "Bengali-inflected Indian English",
+   "region": null,
+   "register": "a newspaper's report in official translation",
+   "films": {
+    "smallpox-eradication": "sp-education-gazette"
+   },
+   "voice": {
+    "id": "qwen3-tts:education-gazette:99987",
+    "engine": "qwen3-tts",
+    "model": "hexgrad/Kokoro-82M speaks a reference paragraph in a regional-English voice or fixed blend (synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 99987,
+    "accent_reference": "in-m_hm_omega0.3_hm_psi.wav",
+    "description": "A man middle-aged, speaking English with a natural, unexaggerated Bengali-inflected Indian English accent, as an educated person of the 1890s would; fluent and native-sounding, never a caricature. A natural, resonant speaking voice. Register: a newspaper's report in official translation. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "cast",
+    "measured": {
+     "mos": 4.466,
+     "accent_class": "indian",
+     "accent_posterior": 0.992,
+     "words_pass_rate": 1.0,
+     "f0_median_hz": 126.3,
+     "why": "MOS 4.466, indian accent posterior 0.99, words 100% of 1 lines pass"
+    }
+   }
+  },
+  "david-ennals": {
+   "name": "David Ennals",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1922,
+   "age_at_time": 57,
+   "accent": "educated southern English",
+   "region": null,
+   "register": "a secretary of state's statement to the House",
+   "films": {
+    "smallpox-eradication": "sp-ennals"
+   },
+   "voice": {
+    "id": "qwen3-tts:david-ennals:44653",
+    "engine": "qwen3-tts",
+    "model": "hexgrad/Kokoro-82M speaks a reference paragraph in a regional-English voice or fixed blend (synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 44653,
+    "accent_reference": "blend:br-m-7",
+    "description": "A man in his late fifties, speaking with a natural educated southern English accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: a secretary of state's statement to the House. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "cast",
+    "measured": {
+     "mos": 4.399,
+     "accent_class": "england",
+     "accent_posterior": 1.0,
+     "words_pass_rate": 1.0,
+     "f0_median_hz": 94.7,
+     "why": "MOS 4.399, england accent posterior 1.0, words 100% of 1 lines pass"
+    }
+   }
+  },
+  "patrick-jenkin": {
+   "name": "Patrick Jenkin",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1926,
+   "age_at_time": 53,
+   "accent": "educated southern English",
+   "region": null,
+   "register": "an opposition front-bencher's measured reply",
+   "films": {
+    "smallpox-eradication": "sp-jenkin"
+   },
+   "voice": {
+    "id": "qwen3-tts:patrick-jenkin:46997",
+    "engine": "qwen3-tts",
+    "model": "hexgrad/Kokoro-82M speaks a reference paragraph in a regional-English voice or fixed blend (synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 46997,
+    "accent_reference": "br-m_bm_daniel0.8_am_adam.wav",
+    "description": "A man in his early fifties, speaking with a natural educated southern English accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: an opposition front-bencher's measured reply. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "cast",
+    "measured": {
+     "mos": 4.409,
+     "accent_class": "england",
+     "accent_posterior": 1.0,
+     "words_pass_rate": 1.0,
+     "f0_median_hz": 117.3,
+     "why": "MOS 4.409, england accent posterior 1.0, words 100% of 1 lines pass"
+    }
+   }
+  },
+  "jill-knight": {
+   "name": "Jill Knight",
+   "gender": "f",
+   "gender_basis": "cast",
+   "born": 1923,
+   "age_at_time": 56,
+   "accent": "educated English, West Country",
+   "region": null,
+   "register": "a backbench MP's pointed question",
+   "films": {
+    "smallpox-eradication": "sp-knight"
+   },
+   "voice": {
+    "id": "qwen3-tts:jill-knight:67468",
+    "engine": "qwen3-tts",
+    "model": "hexgrad/Kokoro-82M speaks a reference paragraph in a regional-English voice or fixed blend (synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
+    "licence": "Apache-2.0",
+    "presents": "f",
+    "reference_audio": "synthetic",
+    "seed": 67468,
+    "accent_reference": "kokoro:bf_alice",
+    "description": "A woman in her mid fifties, speaking with a natural educated English, West Country accent; native-sounding, never a caricature. A warm, natural speaking voice. Register: a backbench MP's pointed question. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "cast",
+    "measured": {
+     "mos": 4.4,
+     "accent_class": "england",
+     "accent_posterior": 1.0,
+     "words_pass_rate": 1.0,
+     "f0_median_hz": 224.5,
+     "why": "MOS 4.4, england accent posterior 1.0, words 100% of 1 lines pass"
+    }
+   }
+  },
+  "gerard-creedon": {
+   "name": "The Reverend Gerard Creedon",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1946,
+   "age_at_time": 55,
+   "accent": "General American, Mid-Atlantic",
+   "region": null,
+   "register": "a chaplain's gentle, steady prayer",
+   "films": {
+    "real-world": "sp-the-reverend-gerard-creedon"
+   },
+   "voice": {
+    "id": "qwen3-tts:gerard-creedon:33737",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed + 7919); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 33737,
+    "description": "A man in his mid fifties, speaking with a natural General American, Mid-Atlantic accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: a chaplain's gentle, steady prayer. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "cast",
+    "measured": {
+     "mos": 4.423,
+     "accent_class": "us",
+     "accent_posterior": 0.999,
+     "words_pass_rate": 1.0,
+     "f0_median_hz": 127.5,
+     "why": "MOS 4.423, us accent posterior 1.0, words 100% of 1 lines pass"
+    }
+   }
+  },
+  "ari-fleischer": {
+   "name": "Ari Fleischer",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1960,
+   "age_at_time": 41,
+   "accent": "General American, New York",
+   "region": null,
+   "register": "a press secretary's quick, careful briefing",
+   "films": {
+    "real-world": "sp-ari-fleischer"
+   },
+   "voice": {
+    "id": "qwen3-tts:ari-fleischer:61446",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed + 7919); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 61446,
+    "description": "A man in his early forties, speaking with a natural General American, New York accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: a press secretary's quick, careful briefing. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "cast",
+    "measured": {
+     "mos": 4.36,
+     "accent_class": "us",
+     "accent_posterior": 1.0,
+     "words_pass_rate": 1.0,
+     "f0_median_hz": 129.7,
+     "why": "MOS 4.36, us accent posterior 1.0, words 100% of 1 lines pass"
+    }
+   }
+  },
+  "colin-powell": {
+   "name": "Colin L. Powell",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1937,
+   "age_at_time": 64,
+   "accent": "General American, New York",
+   "region": null,
+   "register": "a secretary of state's steady, measured remarks",
+   "films": {
+    "real-world": "sp-colin-l-powell"
+   },
+   "voice": {
+    "id": "qwen3-tts:colin-powell:21811",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed + 7919); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 21811,
+    "description": "A man in his mid sixties, speaking with a natural General American, New York accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: a secretary of state's steady, measured remarks. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "cast",
+    "measured": {
+     "mos": 4.434,
+     "accent_class": "us",
+     "accent_posterior": 1.0,
+     "words_pass_rate": 1.0,
+     "f0_median_hz": 98.5,
+     "why": "MOS 4.434, us accent posterior 1.0, words 100% of 1 lines pass"
+    }
+   }
+  },
+  "karen-hughes": {
+   "name": "Karen Hughes",
+   "gender": "f",
+   "gender_basis": "cast",
+   "born": 1956,
+   "age_at_time": 45,
+   "accent": "General American, Texan",
+   "region": null,
+   "register": "a counselor's composed public statement",
+   "films": {
+    "real-world": "sp-karen-hughes"
+   },
+   "voice": {
+    "id": "qwen3-tts:karen-hughes:86687",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign, per line from the description",
+    "licence": "Apache-2.0",
+    "presents": "f",
+    "reference_audio": "synthetic",
+    "seed": 86687,
+    "description": "A woman in her mid forties, speaking with a natural General American, Texan accent; native-sounding, never a caricature. A warm, natural speaking voice. Register: a counselor's composed public statement. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "cast",
+    "measured": {
+     "mos": 4.396,
+     "accent_class": "us",
+     "accent_posterior": 0.999,
+     "words_pass_rate": 1.0,
+     "f0_median_hz": 224.0,
+     "why": "MOS 4.396, us accent posterior 1.0, words 100% of 1 lines pass"
+    }
+   }
+  },
+  "john-ashcroft": {
+   "name": "John Ashcroft",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1942,
+   "age_at_time": 59,
+   "accent": "General American, Midwestern",
+   "region": null,
+   "register": "an attorney general's formal summary of facts",
+   "films": {
+    "real-world": "sp-john-ashcroft"
+   },
+   "voice": {
+    "id": "qwen3-tts:john-ashcroft:28198",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed + 7919); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 28198,
+    "description": "A man in his late fifties, speaking with a natural General American, Midwestern accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: an attorney general's formal summary of facts. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "cast",
+    "measured": {
+     "mos": 4.436,
+     "accent_class": "us",
+     "accent_posterior": 0.964,
+     "words_pass_rate": 1.0,
+     "f0_median_hz": 126.3,
+     "why": "MOS 4.436, us accent posterior 0.96, words 100% of 1 lines pass"
+    }
+   }
+  },
+  "harry-mcnish": {
+   "name": "Harry McNish",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1874,
+   "age_at_time": 41,
+   "accent": "Scottish (Clyde)",
+   "region": null,
+   "register": "a ship's carpenter's terse diary",
+   "films": {
+    "endurance": "sp-mcnish"
+   },
+   "voice": {
+    "id": "qwen3-tts:harry-mcnish:34505",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 34505,
+    "description": "A man in his early forties, speaking with a natural Scottish (Clyde) accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: a ship's carpenter's terse diary. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "frank-worsley": {
+   "name": "Frank Worsley",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1872,
+   "age_at_time": 43,
+   "accent": "New Zealand",
+   "region": null,
+   "register": "a ship's captain's vivid diary",
+   "films": {
+    "endurance": "sp-worsley"
+   },
+   "voice": {
+    "id": "qwen3-tts:frank-worsley:95158",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 95158,
+    "description": "A man in his early forties, speaking with a natural New Zealand accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: a ship's captain's vivid diary. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "frank-hurley": {
+   "name": "Frank Hurley",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1885,
+   "age_at_time": 30,
+   "accent": "Australian",
+   "region": null,
+   "register": "a young photographer's diary",
+   "films": {
+    "endurance": "sp-hurley"
+   },
+   "voice": {
+    "id": "qwen3-tts:frank-hurley:80924",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 80924,
+    "description": "A man in his early thirties, speaking with a natural Australian accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: a young photographer's diary. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "ernest-shackleton": {
+   "name": "Ernest Shackleton",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1874,
+   "age_at_time": 41,
+   "accent": "Anglo-Irish, a light Irish lilt in educated English",
+   "region": null,
+   "register": "an expedition leader's account",
+   "films": {
+    "endurance": [
+     "sp-shackleton",
+     "sp-shackleton-1910"
+    ]
+   },
+   "note": "A real 1910 recording of Shackleton plays as itself; the AI voice reads his 1915-16 words and is not modelled on it.",
+   "voice": {
+    "id": "qwen3-tts:ernest-shackleton:38698",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 38698,
+    "description": "A man in his early forties, speaking with a natural Anglo-Irish, a light Irish lilt in educated English accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: an expedition leader's account. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "frank-wild": {
+   "name": "Frank Wild",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1873,
+   "age_at_time": 43,
+   "accent": "plain English, Yorkshire-born",
+   "region": null,
+   "register": "a second-in-command's brief words",
+   "films": {
+    "endurance": "sp-wild"
+   },
+   "voice": {
+    "id": "qwen3-tts:frank-wild:30754",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 30754,
+    "description": "A man in his early forties, speaking with a natural plain English, Yorkshire-born accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: a second-in-command's brief words. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "thoralf-sorlle": {
+   "name": "Thoralf Sorlle",
+   "gender": "m",
+   "gender_basis": "cast",
+   "born": 1875,
+   "age_at_time": 41,
+   "accent": "Norwegian-inflected English",
+   "region": null,
+   "register": "a whaling station manager's grave reply",
+   "films": {
+    "endurance": "sp-sorlle"
+   },
+   "voice": {
+    "id": "qwen3-tts:thoralf-sorlle:37705",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 37705,
+    "description": "A man in his early forties, speaking fluent English with a light, natural Norwegian-inflected English accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: a whaling station manager's grave reply. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  },
+  "elephant-island-diarist": {
+   "name": "An Elephant Island diarist",
+   "gender": "m",
+   "gender_basis": "cast",
+   "unnamed": true,
+   "born": null,
+   "age_at_time": null,
+   "accent": "plain English",
+   "region": null,
+   "register": "a diary entry",
+   "films": {
+    "endurance": "sp-eidiarist"
+   },
+   "voice": {
+    "id": "qwen3-tts:elephant-island-diarist:53279",
+    "engine": "qwen3-tts",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "licence": "Apache-2.0",
+    "presents": "m",
+    "reference_audio": "synthetic",
+    "seed": 53279,
+    "description": "A man middle-aged, speaking with a natural plain English accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: a diary entry. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "status": "planned"
+   }
+  }
+ }
+}
