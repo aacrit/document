@@ -42,7 +42,7 @@ ENGINE = Path(R.__file__).resolve().parent
 # Rules the sound path names through a variable, not a literal (sound_lints' floors), or from score.score_checks
 # (score_lints journals c["rule"]): the table lists them by name or as one group.
 DYNAMIC = {"voiceless-floor": "sound_lints", "readings-floor": "sound_lints", "women-floor": "sound_lints",
-           "score-standard checks": "score_lints"}
+           "score-standard checks": "score_lints", "bed-contract checks": "a60_lints"}
 
 
 def engine_sources() -> dict[str, str]:
@@ -212,7 +212,8 @@ def test_the_scan_follows_render_into_the_mix_and_the_plan():
     assert "_Muted.lint" in sound                                 # a class's methods, reached through its name
     for rule, where in DYNAMIC.items():
         src = inspect.getsource(getattr(R, where))
-        assert ("SC.score_checks(" in src) if rule == "score-standard checks" else (f'"{rule}"' in src), rule
+        group = {"score-standard checks": "SC.score_checks(", "bed-contract checks": "BD.checks("}
+        assert (group[rule] in src) if rule in group else (f'"{rule}"' in src), rule
 
 
 def _with_fake(sources, module, helper, call):

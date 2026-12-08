@@ -103,6 +103,9 @@ See `CHARTER.md` for its surfaces and kill dates, and `contract.yaml` for what
   per-player stems in a modelled room on an ORTF pair; `python -m studio.engine.hall check <wav>` runs the stereo lints on it.
 - `python -m studio.engine.score <film dir> [--wavs <dir>]`: the house score standard (GRAMMAR A29) checked offline on the
   film's cue WAVs as its screenplay places them, with no mix rendered; `--wavs` swaps in a re-scored set of cues.
+- GRAMMAR A60 (the bed contract, `studio/engine/bed.py`): `python -m studio.engine.bed gapmap <film dir>` writes the gap map
+  and cue sheet the music director scores to; `python -m studio.engine.render <film dir> --remix <master.mp4> --out <dir>`
+  remakes a rendered film's sound under the law (lints binding) and remuxes it onto that picture with no frame rendered.
 - `python -m studio.engine.levels --check <film dir> [--json <file>]`: GRAMMAR A46's automatic black floor read-only on a
   film's screenplay and ledgers, with no plan: which stills are floored, which opt out, and the grade-jump warnings.
 - `python -m studio.engine.humanfit timing <export.json> <film dir>`, then `fit <film dir> --out <new file> --report <file>`:

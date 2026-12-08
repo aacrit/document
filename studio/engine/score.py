@@ -1832,7 +1832,8 @@ def score_checks(cues: list[dict], std: dict, *, duration_s: float, silences=(),
                  duck100: np.ndarray | None = None, voice_grid: np.ndarray | None = None,
                  duck_grid: np.ndarray | None = None, spans: list[tuple[float, float]] | None = None,
                  grid_s: float = DUCK_GRID_S, voice100: np.ndarray | None = None, cards=(),
-                 phone: dict | None = None, reuse: dict | None = None, take: dict | None = None) -> list[dict]:
+                 phone: dict | None = None, reuse: dict | None = None, take: dict | None = None,
+                 a60: bool = False) -> list[dict]:
     """Every A29 check on the placed cues, as lint results: {rule, ok, unit,
     evidence}. ``cues`` are {id, role, start_s, fade_in_s, fade_out_s,
     gain_db, an (analyse_cue)}. ``duck100`` is the duck gain on the 100 ms
@@ -1850,7 +1851,30 @@ def score_checks(cues: list[dict], std: dict, *, duration_s: float, silences=(),
     them) and get every check above unchanged; a featured span is held to
     FEATURE_LUFS (featured-level); its entries, exits and holes are measured
     as composed (take_checks) instead of by fades; and every check of the take
-    carries ``canary`` (score_lints keeps it log-only until TAKE_CANARY_UNTIL)."""
+    carries ``canary`` (score_lints keeps it log-only until TAKE_CANARY_UNTIL).
+
+    ``a60``: the film is under GRAMMAR A60 (the bed contract, studio/engine/bed.py), whose windows replace A29's level
+    numbers where they measure the same thing (A60_RETIRED: the bed in the gaps and under the voice, a transition's
+    ceilings, the fixed duck's hold, 8.4's quota of rests, and underscore-level for every role but regional); every
+    other A29 check stands."""
+    out = _score_checks(cues, std, duration_s=duration_s, silences=silences, own_sound=own_sound, duck100=duck100,
+                        voice_grid=voice_grid, duck_grid=duck_grid, spans=spans, grid_s=grid_s, voice100=voice100,
+                        cards=cards, phone=phone, reuse=reuse, take=take)
+    if not a60:
+        return out
+    return [c for c in out if not a60_retired(c)]
+
+
+A60_RETIRED = ("bed-under-voice", "transition-ceiling", "transition-level", "duck-pumping", "silence-rests")
+
+
+def a60_retired(c: dict) -> bool:
+    """An A29 result A60 replaces (A60_RETIRED, and underscore-level on any role but regional)."""
+    return c["rule"] in A60_RETIRED or (c["rule"] == "underscore-level" and (c.get("evidence") or {}).get("role") != "regional")
+
+
+def _score_checks(cues, std, *, duration_s, silences, own_sound, duck100, voice_grid, duck_grid, spans, grid_s,
+                  voice100, cards, phone, reuse, take) -> list[dict]:
     out = []
     if take is not None:
         cues = [c for c in cues if c["role"] != "take"] + list(take["cues"])
@@ -2189,11 +2213,16 @@ def offline(film: Path, *, wav_dir: Path | None = None, voices: bool = True, reg
     own += title_own_sound(play)          # A40 standalone audio: the series titles' own sound
     phone = None
     n = int(math.ceil(end * RATE)) + 1
+    a60 = take_y is not None or any(c["role"] != "ambience" for c in placed)
+    a60_checks: list[dict] = []
     if voices:
         bg = np.zeros(n, np.float32)
         duck = np.ones(n, np.float32)
         dg = np.repeat(duck_grid, int(round(DUCK_GRID_S * RATE)))[:n]
         duck[: len(dg)] = dg
+        if a60:
+            # A60 offline: the music as performed, automated as build_mix automates it (bed.automate), and judged
+            duck, a60_checks, report["a60"] = _offline_a60(play, placed, take, take_y, spans, own, voice100, end, n)
         for c in placed:
             i0 = int(round(c["start_s"] * RATE))
             y = c["y"][: max(0, n - i0)]
@@ -2211,7 +2240,8 @@ def offline(film: Path, *, wav_dir: Path | None = None, voices: bool = True, reg
     del take_y
     checks = kinds + score_checks(placed, std, duration_s=end, silences=sil, own_sound=own, duck100=duck100,
                                   voice_grid=voice_grid, duck_grid=duck_grid, spans=spans, voice100=voice100,
-                                  cards=card_spans_from_play(play), phone=phone, reuse=reuse, take=tk)
+                                  cards=card_spans_from_play(play), phone=phone, reuse=reuse, take=tk, a60=a60)
+    checks += a60_checks
     if tk is not None:
         report["take"] = {"id": tk["id"], "room_floor_db": tk["floor_db"], "room_floor_from": tk["floor_from"],
                           "spans": [{"id": c["id"], "role": c["role"], "tail_s": c["tail_s"]} for c in tk["cues"]],
@@ -2221,6 +2251,52 @@ def offline(film: Path, *, wav_dir: Path | None = None, voices: bool = True, reg
                       ("mom_max_lufs", "integrated_lufs", "breath_db", "lowmid_share", "treble_share", "sub_share",
                        "phone_lufs")} for c in placed],
                 checks=checks)
+
+
+def _offline_a60(play, placed, take, take_y, spans, own, voice100, end, n):
+    """A60 offline (studio/engine/bed.py): the film's music without its ambience, placed as ``offline`` places it,
+    read into a gap map (the screenplay's declared silences; 8.2's record-is-silent cards need the plan, so a render
+    reads those), automated, and judged by bed.checks. Returns (the automation as a gain per sample, the checks,
+    a report)."""
+    from . import bed as BD
+    music = np.zeros(n, np.float32)
+    doors, featured = [], []
+    for c in placed:
+        if c["role"] == "ambience":
+            continue
+        i0 = int(round(c["start_s"] * RATE))
+        y = c["y"][: max(0, n - i0)]
+        music[i0: i0 + len(y)] += y
+        e = c["start_s"] + len(c["y"]) / RATE
+        if c["role"] in TRANSITIONS:
+            doors.append((c["start_s"], e))
+        elif c["role"] in FEATURED:
+            featured.append((c["start_s"], e))
+    if take_y is not None:
+        y = take_y[:n]
+        music[: len(y)] += y
+        for sp in take.get("spans") or []:
+            r = "motif" if sp.get("house_motif") else sp.get("role")
+            if r in ("transition", "outro"):
+                doors.append((float(sp["start_s"]), float(sp["end_s"])))
+            elif r in ("featured", "motif"):
+                featured.append((float(sp["start_s"]), float(sp["end_s"])))
+    declared = [{"start_s": float(x["start_s"]), "end_s": float(x["end_s"]), "why": x.get("why")}
+                for x in film_cues(play) + list(play.get("moments", [])) if x.get("silence") == "intended"]
+    chapters = []
+    for part in play["parts"]:
+        sh = [s for s in part.get("shots", []) if s.get("dur_s") is not None and s.get("start_s") is not None]
+        if sh:
+            chapters.append({"id": part.get("id"), "start_s": float(sh[0]["start_s"]),
+                             "end_s": float(sh[-1]["start_s"]) + float(sh[-1]["dur_s"])})
+    gmap = BD.gap_map(end, spans, sources=own, silences=declared, transitions=doors, featured=featured,
+                      chapters=chapters)
+    auto = BD.automate(BD.grids(music)["kp"], gmap)
+    gain = BD.gain_at_rate(auto, n)
+    played = music * gain
+    checks = BD.checks(BD.grids(played), gmap, auto=auto, silences=declared, sources=own, voice100=voice100,
+                       chapters=chapters)
+    return gain, checks, {"segments": len(gmap), "reperform": auto["reperform"], "cue_sheet": BD.cue_sheet(gmap)}
 
 
 def levelled_voice(film: Path, play: dict, n: int) -> np.ndarray:
