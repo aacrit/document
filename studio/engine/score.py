@@ -2236,7 +2236,7 @@ def offline(film: Path, *, wav_dir: Path | None = None, voices: bool = True, reg
             # A60 (4): the dialogue carve under each line, as build_mix carves it
             from . import bed as BD
             cv = BD.carve(lv, bg, spans, n / RATE)
-            bg = BD.apply_carve(bg, cv["curve"], cv["shape"])
+            bg = BD.apply_carve(bg, cv["curve"], cv["shape"], presence=cv["presence"])
             report["a60"]["carve"] = BD.carve_record(cv)
         phone = phone_check(lv, bg, spans)
         del bg, lv
