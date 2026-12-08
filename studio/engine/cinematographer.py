@@ -364,12 +364,85 @@ def check_people(stops: list[dict], dur: float, size, aspect: float, zmax: float
 # --------------------------------------------------------------------------
 
 
+def reveal_stops(size, aspect: float, dur: float, aim=None) -> list[dict] | None:
+    """REVEAL: one monotone sweep at the fill from one end of the picture's long axis to the other, ending at the
+    end that holds ``aim`` (a box: the face, the subject), held at both ends. None for a picture of the frame's own
+    shape (its fill is the whole picture)."""
+    ends = sweep_ends(size, aspect)
+    if ends is None:
+        return None
+    a, b = ends
+    if aim is not None:
+        c = ((aim[0] + aim[2]) / 2.0, (aim[1] + aim[3]) / 2.0)
+        if math.hypot(c[0] - a["x"], c[1] - a["y"]) < math.hypot(c[0] - b["x"], c[1] - b["y"]):
+            a, b = b, a
+    lt = min(max(leg_time(a, b, size, aspect), MOVE_MIN_S), max(MOVE_MIN_S, dur - 2 * OPEN_HOLD_MIN_S))
+    s0 = max(0.0, min(OPEN_HOLD_MIN_S, (dur - lt) / 2.0))
+    s1 = min(dur, s0 + lt)
+    return [_stop(a, 0.0, "REVEAL"), _stop(a, s0, "REVEAL"), _stop(b, s1, "REVEAL")]
+
+
+def face_aim(measured: dict | None, target_box=None):
+    """The measured face the camera ends on: the best one inside ``target_box`` when given, else the best."""
+    fs = [f for f in (measured or {}).get("faces") or [] if _box_of(f) is not None]
+    if target_box is not None:
+        inside = [f for f in fs if _inside(_box_of(f), target_box, 0.6)]
+        fs = inside or fs
+    return _box_of(max(fs, key=lambda f: f.get("score") or 0.0)) if fs else None
+
+
 def plan_shot(shot: dict, item: dict, measured: dict | None, words: list[dict], *, size, dur: float, t0: float,
               zmax: float, face_cap: float, aspect: float = T.FRAME_ASPECT, people=None, vl=None,
               last_in_chapter: bool = False, avoid=None) -> dict:
-    """One still's shot: {size, shot, motive, legs, cue, target, stops, why, ask_writer, regions}. ``zmax`` is the
-    softness cap (picture z), ``face_cap`` the deepest a frame holding a face may go (A43/A54(d)). Times are shot
-    seconds; ``words`` are ``tour.shot_words`` (absolute times, ``t0`` the shot's start)."""
+    """One still's shot: {size, shot, motive, legs, cue, target, stops, why, ask_writer, regions, truth}. ``zmax`` is
+    the softness cap (picture z), ``face_cap`` the deepest a frame holding a face may go (A43/A54(d)). Times are
+    shot seconds; ``words`` are ``tour.shot_words`` (absolute times, ``t0`` the shot's start).
+
+    Truth first (A7 over the path, A41, A47): whatever the shot, the planned path shows every located person (a
+    HOLD whose frame holds them all does) and, when someone is not located, the whole picture. A plan that would
+    not is re-planned here, never refused: the rest at the fill when that frame holds everyone, else one REVEAL
+    sweep end to end toward the face (a person taller than the fill window is tilted over, A59's motivated tilt);
+    the plan's ``truth`` note says why, and the planner journals it."""
+    p = _plan_shot(shot, item, measured, words, size=size, dur=dur, t0=t0, zmax=zmax, face_cap=face_cap,
+                   aspect=aspect, people=people, vl=vl, last_in_chapter=last_in_chapter, avoid=avoid)
+    folk = T.people_of(item, kind=shot.get("kind", "archive_still"))
+    must = [T.roi_box(r) for r in T.must_show_regions(item) if T.roi_box(r) is not None]
+    chk = check_people(p["stops"], dur, size, aspect, zmax, folk, must)
+    p["truth"] = None
+    if chk["ok"]:
+        return p
+    was = p["shot"] + (" (" + "+".join(p["motives"]) + ")" if p.get("motives") else "")
+    lacks = [f"misses {', '.join(chk['missed'])}"] if chk["missed"] else []
+    if chk["unlocated"] and not chk["whole_shown"]:
+        lacks.append(f"never shows the whole picture, which {chk['unlocated']} person(s) no detector located need")
+    if chk["must_unseen"]:
+        lacks.append("misses a must_show region")
+    target_box = tuple(p["target"]["box"]) if p.get("target") else None
+    aim = face_aim(measured, target_box) or target_box or (folk["boxes"][0]["box"] if folk["boxes"] else None)
+    rest = T.whole_pose(size, aspect, T.is_record(item), avoid=avoid)
+    rest = {k: rest[k] for k in ("z", "x", "y")}
+    if aim is not None:                       # the rest at the fill, as near the face as the frame allows
+        rest = T.settle({"z": 1.0, "x": (aim[0] + aim[2]) / 2.0, "y": (aim[1] + aim[3]) / 2.0}, size, aspect)
+    for stops, kind in (([_stop(rest, 0.0, "HOLD")], "HOLD"), (reveal_stops(size, aspect, dur, aim), "REVEAL")):
+        if stops is None or not check_people(stops, dur, size, aspect, zmax, folk, must)["ok"]:
+            continue
+        tl = T.build(stops, dur, size, aspect, zmax)
+        how = ("the rest at the fill, whose frame holds everyone" if kind == "HOLD"
+               else "one sweep end to end at the fill, toward the face")
+        p.update(shot="HOLD" if kind == "HOLD" else "MOVE", stops=stops,
+                 motives=[] if kind == "HOLD" else ["REVEAL"], motive=None if kind == "HOLD" else "REVEAL",
+                 legs=0 if kind == "HOLD" else 1, size=size_of(tl["stops"][-1]["z"], None),
+                 why=f"{p['why']}; re-planned (A7): as planned ({was}) it {'; '.join(lacks)}, so {how}",
+                 truth={"was": was, "lacks": lacks, "now": kind})
+        return p
+    p["truth"] = {"was": was, "lacks": lacks, "now": None}
+    return p
+
+
+def _plan_shot(shot: dict, item: dict, measured: dict | None, words: list[dict], *, size, dur: float, t0: float,
+               zmax: float, face_cap: float, aspect: float = T.FRAME_ASPECT, people=None, vl=None,
+               last_in_chapter: bool = False, avoid=None) -> dict:
+    """``plan_shot``'s own choice, before its truth guard."""
     record = T.is_record(item)
     no_zoom = shot.get("no_zoom") is True or item.get("no_zoom") is True
     regs = regions(item, measured, people=people, vl=vl)
@@ -417,20 +490,9 @@ def plan_shot(shot: dict, item: dict, measured: dict | None, words: list[dict], 
         return check_people(stops, dur, size, aspect, zmax, folk, must)["ok"]
 
     def coverage_stops(toward_box=None):
-        """REVEAL: one monotone sweep end to end, ending at the end that holds ``toward_box`` (or the faces,
-        or the salient core), held at both ends."""
-        a, b = ends
-        aim = toward_box or (faces[0] if faces else (sal["box"] if sal else None))
-        if aim is not None:
-            c = ((aim[0] + aim[2]) / 2.0, (aim[1] + aim[3]) / 2.0)
-            da = math.hypot(c[0] - a["x"], c[1] - a["y"])
-            db = math.hypot(c[0] - b["x"], c[1] - b["y"])
-            if da < db:
-                a, b = b, a
-        lt = min(max(leg_time(a, b, size, aspect), MOVE_MIN_S), max(MOVE_MIN_S, dur - 2 * OPEN_HOLD_MIN_S))
-        s0 = max(0.0, min(OPEN_HOLD_MIN_S, (dur - lt) / 2.0))
-        s1 = min(dur, s0 + lt)
-        return [_stop(a, 0.0, "REVEAL"), _stop(a, s0, "REVEAL"), _stop(b, s1, "REVEAL")]
+        """REVEAL: one monotone sweep end to end toward ``toward_box`` (or the face, or the salient core)."""
+        aim = toward_box or face_aim(measured) or (faces[0] if faces else (sal["box"] if sal else None))
+        return reveal_stops(size, aspect, dur, aim)
 
     need_cover = not ok([_stop(hold, 0.0, "HOLD")])
 
@@ -547,6 +609,40 @@ def plan_shot(shot: dict, item: dict, measured: dict | None, words: list[dict], 
                       f"{second[0]}", target=g, cue=cue, legs=2, motives=(motive, second[0]))
     return result(stops, "MOVE", motive, f"{cue['word']!r} names a {g['kind']}: {motive} on the word",
                   target=g, cue=cue, legs=1, motives=(motive,))
+
+
+LOCATE_FACE_MIN = 0.7            # A59: a measured face binds an unlocated person only at this score or more
+
+
+def locate_people(item: dict, measured: dict | None, key: str = "yunet") -> tuple[list | None, list[dict], int]:
+    """A59 (CoS 2026-12-07): a person the ledger counts but does not locate (a ``people`` entry with no box, as the
+    A45 rulebook leaves one) is located from the still's measured faces (YuNet, pinned, cached on C:): each takes
+    the best free face (score >= LOCATE_FACE_MIN, not inside anyone already located). Returns (the new ``people``
+    list, or None when nothing changed; the located entries; how many stay unlocated). A ledger that gives no count
+    (a string, or no ``people``) is never guessed at: the whole picture is shown for it (A7). Pure."""
+    pe = item.get("people")
+    if not isinstance(pe, list):
+        return None, [], 0
+    holes = [k for k, e in enumerate(pe) if not (isinstance(e, dict) and T.roi_box(e) is not None)]
+    if not holes:
+        return None, [], 0
+    taken = [q["box"] for q in T.person_regions(item)]
+    free = sorted((f for f in (measured or {}).get("faces") or []
+                   if _box_of(f) is not None and float(f.get("score") or 0.0) >= LOCATE_FACE_MIN
+                   and not any(_inside(_box_of(f), b, 0.5) for b in taken)),
+                  key=lambda f: (-float(f["score"]), f["x"], f["y"]))
+    new, located = list(pe), []
+    for k in holes:
+        if not free:
+            break
+        f = free.pop(0)
+        e = pe[k] if isinstance(pe[k], dict) else {}
+        ent = {"name": e.get("name") or f"located-{len(located) + 1}", "x": f["x"], "y": f["y"], "w": f["w"],
+               "h": f["h"], "source": "auto", "confidence": float(f["score"]), "model": key}
+        new[k] = ent
+        located.append(ent)
+    left = sum(1 for e in new if not (isinstance(e, dict) and T.roi_box(e) is not None))
+    return (new if located else None), located, left
 
 
 def eligible(shot: dict) -> bool:

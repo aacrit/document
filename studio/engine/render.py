@@ -1356,6 +1356,17 @@ def cine_context(lint, journal: Journal, shots: list[dict], stills: list[dict], 
         nxt = order[i + 1] if i + 1 < len(order) else None
         rec = got.get((s.get("_item") or {}).get("id")) or {}
         e = rec.get("entry")
+        # A59 (CoS 2026-12-07): a person the ledger counts but does not locate is located from the still's measured
+        # faces (YuNet, from the cache: a render never infers); only one no detector finds stays unlocated, and the
+        # camera then shows the whole picture for them (A7). The human ledger is never rewritten.
+        new, located, left = CG.locate_people(s["_item"], e, key=f"yunet:{RG.required_key()}")
+        if new is not None:
+            s["_item"] = dict(s["_item"], people=new)
+            if journal is not None:
+                journal.decision("motion", f"{s['id']}: {len(located)} unlocated person(s) located from the measured "
+                                 "faces", "A59: the people detector locates a person the ledger counts but does "
+                                 "not locate; only an undetectable one needs the whole picture shown (A7)",
+                                 unit=s["id"], evidence={"located": located, "still_unlocated": left})
         s["_cine_ctx"] = {"measured": e, "vl": rec.get("vl"), "sha256": rec.get("sha256"),
                           "provenance": (e or {}).get("provenance"),
                           "last": nxt is None or nxt.get("_part") != s.get("_part") or nxt["kind"] in ("card", "black")}
@@ -1376,6 +1387,12 @@ def camera_grammar(lint, journal: Journal, s: dict, cam: dict, ctx: dict) -> Non
     if not tl:
         return
     plan = cam.get("shot_plan")
+    if plan is not None and plan.get("truth"):
+        tr = plan["truth"]
+        journal.decision("motion", f"{s['id']}: re-planned for A7 ({tr['was']} -> {tr['now'] or 'no truthful path'})",
+                         "A59: a HOLD (the shot's own, or an authored HOLD or focus, which A51 and A59 leave to the "
+                         "engine) that would hide someone is re-planned, never refused: " + "; ".join(tr["lacks"]),
+                         unit=s["id"], evidence=dict(tr, preset=s.get("preset"), focus=s.get("focus")))
     authored = cam.get("macro") in ("PATH", "TOUR") or s.get("move") is not None
     for g in CG.grammar_lints(tl, plan, authored=authored):
         if g["severity"] == "block":
@@ -1946,10 +1963,14 @@ def tour_lints(lint, journal: Journal, s: dict, cam: dict, size, W: int, H: int,
     win = [w for _, w in wins]
     people = T.people_of(item, kind=s.get("kind", "archive_still"))
     r = T.people_check(win, people, size)
+    written = s.get("camera") is not None and cam.get("macro") == "PATH"
     lint("tour-people", r["ok"], unit=s["id"], stage="motion", grammar="A7, A41",
          evidence=dict(r, fix=None if r["ok"] else (
-             "a path that passes over every person (locate them in the ledger: people [{name, x, y, w, h}]), "
-             "or a pass that shows the whole picture")))
+             ("the shot's own camera path hides " + (", ".join(r["missed"]) or "an unlocated person (the whole "
+              "picture is never shown)") + ": a written path is never re-planned (A43), so extend it over them, or "
+              "drop `camera` and the cinematographer plans the still (A59)") if written else
+             ("a path that passes over every person (locate them in the ledger: people [{name, x, y, w, h}]), "
+              "or a pass that shows the whole picture"))))
     missed = T.must_show(win, item, size)
     if missed:
         journal.lint("tour-must-show", True, stage="motion", unit=s["id"], severity="review", grammar="A41",
