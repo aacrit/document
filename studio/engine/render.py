@@ -81,6 +81,7 @@ import numpy as np
 from PIL import Image
 
 from studio.engine import aswas as AW
+from studio.engine import casting as CA
 from studio.engine import bed as BD
 from studio.engine import bracket as BR
 from studio.engine import cadence as CAD
@@ -2726,7 +2727,10 @@ def credits_blocks(plan: dict) -> list:
             if isinstance(m, dict) and (m.get("credit_line") or m.get("recording") or m.get("source")):
                 sound += wrap(str(m.get("credit_line") or ", ".join(str(b) for b in (m.get("recording") or m.get("source"),
                                                                                   m.get("licence")) if b)))
-    blocks = [("Shots", shots)]
+    # 6.2 refined, casting (founder ruling 2026-12-07, "always with a credit in the end like Ken Burns does"): who
+    # reads each person, in the roll; this supersedes A56's "never in the frame" for the end credits only
+    blocks = ([("Voices", [w for ln in plan["voices_credit"] for w in wrap(ln)])] if plan.get("voices_credit") else [])
+    blocks.append(("Shots", shots))
     titles = [s for s in plan["shots"] if TS.is_title(s)]
     if titles:                  # A40: the series titles, drawn from period records; every CC BY picture input is
                                  # attributed, and every third-party CC BY or MIT sound input (founder ruling
@@ -3227,6 +3231,15 @@ def build_plan(film: Path, *, W: int, H: int, burn_subtitles: bool, journal: Jou
          evidence={"problems": scope[:30], "count": len(scope), "quote_kinds": list(VS.QUOTE_KINDS),
                    "fix": None if not scope else "cast a reader's computer voice for the speaker; the narrator, and the "
                                                  "founder's own timbre, never read a quote"})
+    # 6.2 refined, casting (founder ruling 2026-12-07): a film the casting registry casts reads every line in its
+    # person's one registry voice, of the person's gender, distinct within the film (casting.py). A truth lint.
+    registry = CA.load()
+    if CA.applies(play, registry):
+        cast_probs = CA.problems(play, registry)
+        lint("casting", not cast_probs, unit="cast", grammar="6.2 refined, casting",
+             evidence={"problems": cast_probs[:30], "count": len(cast_probs), "registry": "studio/casting.json",
+                       "fix": None if not cast_probs else "cast the speaker in studio/casting.json: one voice per person, "
+                                                          "of the person's gender, never shared in a film"})
     # A38 refined (R13): each reader voice's EQ, the house table's (measured per voice), the film's own, or off
     reader_eq, reader_eq_how, reader_eq_table = reader_eq_plan(lint, journal, film, play)
     # A29 (R1): the house score standard, with what the film sets of it inside GRAMMAR's bounds
@@ -4001,6 +4014,8 @@ def build_plan(film: Path, *, W: int, H: int, burn_subtitles: bool, journal: Jou
         "narrator_eq": narrator_eq, "narrator_eq_declared": eq_how,
         "reader_eq": reader_eq, "reader_eq_declared": reader_eq_how, "reader_eq_table": reader_eq_table,
         "reader_voices": VO.reader_voices(play),
+        # 6.2 refined, casting: the end credits' Voices list (Burns-style), for a film the registry casts
+        "voices_credit": CA.voices_credit(play, CA.load()),
         "runtime_target_s": play.get("runtime_target_s"),
         "lower_thirds": lower_thirds, "overlays": overlays, "subtitles": subs, "burn_subtitles": burn_subtitles,
         # A40: a title's entry is the class it ends on, with no label of ours (its own are in the master or drawn
