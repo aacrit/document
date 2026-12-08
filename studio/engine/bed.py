@@ -653,12 +653,13 @@ def auto_silences(shots: list[dict], moments, fps: float, *, card_kind=None) -> 
 # --------------------------------------------------------------------------
 # A60 (4) the dialogue carve (CoS 2026-12-07, after The Next Village's remix failed the phone-check: the -35 bed
 # masked the words on a small speaker in 1,416 of 2,349 windows). A sidechain dynamic EQ on the music and ambience
-# buses, linked across L and R, active only under speech: the intelligibility band (about 1 to 5 kHz, shaped to the
+# buses, linked across L and R, active only under speech: the intelligibility band (about 700 Hz to 5 kHz, shaped to the
 # voice's own spectrum) is cut by just enough for the phone-check, at most CARVE_MAX_DB; the lows and highs are
 # untouched, so the bed keeps its body and presence. bed-under-speech is judged on the broadband bed before the carve.
 # --------------------------------------------------------------------------
 
-CARVE_LO_HZ = 1000.0                # the band's lower edge, 12 dB an octave under it
+CARVE_LO_HZ = 700.0                 # the band's lower edge (founder 2026-12-07, "arrange around the voice"): 24 dB
+                                    # an octave under it, so 700 Hz to 1 kHz is in and the body under 500 Hz is kept
 CARVE_HI_HZ = 5000.0                # its upper edge, 24 dB an octave over it (the highs keep their air)
 CARVE_MAX_DB = 9.0                  # the deepest cut, where the shape is 1
 CARVE_STEP_DB = 0.25                # the depth is searched on this grid
@@ -670,7 +671,7 @@ CARVE_FLOOR_W = 0.5                 # the band is cut at least half as deep (lin
 
 
 def carve_shape(voice: np.ndarray, spans, *, max_s: float = 120.0) -> dict:
-    """The carve's shape: the band (CARVE_LO_HZ to CARVE_HI_HZ, a second-order lower and a fourth-order upper edge) weighted by the voice's own
+    """The carve's shape: the band (CARVE_LO_HZ to CARVE_HI_HZ, fourth-order edges) weighted by the voice's own
     long-term spectrum over its spoken spans (at most ``max_s`` of it, smoothed over a third of an octave), so the
     cut is deepest where the words are: w(f) = band(f) x (CARVE_FLOOR_W + (1 - CARVE_FLOOR_W) x S(f) / max S in the
     band). Returns {f, w, peak_hz, measured_s}."""
@@ -687,7 +688,7 @@ def carve_shape(voice: np.ndarray, spans, *, max_s: float = 120.0) -> dict:
             acc += np.abs(np.fft.rfft(voice[s: s + nfft] * win)) ** 2
             frames += 1
             budget -= hop
-    band = SC.butter_mag(f, CARVE_LO_HZ, 2, "high") * SC.butter_mag(f, CARVE_HI_HZ, 4, "low")
+    band = SC.butter_mag(f, CARVE_LO_HZ, 4, "high") * SC.butter_mag(f, CARVE_HI_HZ, 4, "low")
     if frames == 0 or acc.max() <= 0:
         return {"f": f, "w": band, "peak_hz": None, "measured_s": 0.0}
     k = np.maximum(1, (f * (2 ** (1 / 6) - 2 ** (-1 / 6)) / (RATE / nfft)).astype(int))   # a third of an octave
