@@ -188,3 +188,7 @@ The founder ruled on Fable's Plan 2 ("Cinematography"), through AskUserQuestion:
 ## 2026-12-07: A60 (4), the dialogue carve
 
 CoS ruling, relaying the founder's -35 bed: The Next Village's A60 remix failed the phone-check in 1,416 of 2,349 speech windows, the -35 LUFS bed masking the words on a small speaker. Resolved as documentary mixers do: a sidechain dynamic EQ on the music and ambience, keyed from the voice (30 ms in, 250 ms out), linked across L and R, cutting 1 to 5 kHz shaped to the voice's spectrum by just enough for the phone-check, at most 9 dB, one depth per line, journaled per line. bed-under-speech stays judged on the broadband bed before the carve; the intelligibility band is judged after it by the phone-check.
+
+## 2026-12-07: A60 (4) refined, the carve reaches 700 Hz
+
+Founder ruling, relayed by the CoS: "Arrange around the voice." The music director re-voices the beds out of 400 Hz to 1 kHz under speech; as the complement, the carve's lower edge moves from 1 kHz (second-order) to 700 Hz (fourth-order), still shaped to the voice and capped at 9 dB, keeping the body under 500 Hz.

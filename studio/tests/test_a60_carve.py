@@ -41,9 +41,10 @@ def _voice():
 
 
 def _dense_bed(level):
-    """A bed dense in the voice band (900 Hz to 4.5 kHz) with a low body (60 to 250 Hz) and air (9 to 14 kHz)."""
+    """A bed dense in the voice band (900 Hz to 4.5 kHz) with a low body (60 to 250 Hz, and 300 to 450 Hz) and air
+    (9 to 14 kHz)."""
     return (_at(_noise(T, 2, 900, 4500), level - 0.5) + _at(_noise(T, 3, 60, 250), level - 6)
-            + _at(_noise(T, 4, 9000, 14000), level - 12))
+            + _at(_noise(T, 7, 300, 450), level - 9) + _at(_noise(T, 4, 9000, 14000), level - 12))
 
 
 def _band_db(x, lo, hi):
@@ -56,7 +57,7 @@ def _phone(v, bg):
 
 
 def test_a_dense_bed_fails_the_phone_check_and_the_carve_passes_it_cutting_only_the_band():
-    v, bed = _voice(), _dense_bed(-33.0)
+    v, bed = _voice(), _dense_bed(-34.0)
     before = _phone(v, bed)
     assert not before["ok"] and before["evidence"]["min_margin_db"] < SC.PHONE_VOICE_MARGIN_DB
     cv = BD.carve(v, bed, SPAN, T)
@@ -70,6 +71,7 @@ def test_a_dense_bed_fails_the_phone_check_and_the_carve_passes_it_cutting_only_
     # the band falls; the body and the air keep their level
     assert _band_db(bed, 1500, 3000) - _band_db(carved, 1500, 3000) > 3.0
     assert abs(_band_db(bed, 60, 250) - _band_db(carved, 60, 250)) < 0.2
+    assert abs(_band_db(bed, 300, 450) - _band_db(carved, 300, 450)) < 1.0      # the body under 500 Hz is kept
     assert abs(_band_db(bed, 9000, 14000) - _band_db(carved, 9000, 14000)) < 0.5
     # outside speech (and past the release) it is untouched, sample for sample
     assert np.array_equal(carved[: int(3.9 * RATE)], bed[: int(3.9 * RATE)])
@@ -159,3 +161,22 @@ def test_build_mix_carves_under_speech_so_the_phone_check_passes_and_the_bed_and
     # A58: linked across L and R, so the image holds: correlation, mono fold and the centred dialogue all pass
     st = ST.from_ms(m, sides["side"])
     assert R.stereo_lints(J.Journal(film="carve-st"), plan, st, sides, placed) == []
+
+
+def test_the_lower_edge_reaches_700_hz_and_keeps_the_body_under_500():
+    """Founder 2026-12-07, "arrange around the voice": the carve includes 700 Hz to 1 kHz (the music director re-voices
+    the beds out of 400 Hz to 1 kHz under speech; the carve is the complement), and leaves the body under 500 Hz."""
+    v = _voice()
+    shape = BD.carve_shape(v, SPAN)
+    f, w = shape["f"], shape["w"]
+
+    def at(hz):
+        return float(np.interp(hz, f, w))
+    assert BD.CARVE_LO_HZ == 700.0
+    assert at(850.0) > 0.4 and at(1000.0) > 0.45                    # 700 Hz to 1 kHz is carved
+    assert at(400.0) < 0.12 and at(250.0) < 0.02                    # the body is not: under 0.6 dB at 400 Hz at full depth
+    bed = _at(_noise(T, 8, 700, 1000), -30.0) + _at(_noise(T, 9, 60, 250), -36.0)
+    curve = BD.carve_curve([{"start_s": 4.0, "end_s": 16.0, "gain_db": -9.0}], T)
+    carved = BD.apply_carve(bed, curve, shape)
+    assert _band_db(bed, 750, 950) - _band_db(carved, 750, 950) > 2.5
+    assert abs(_band_db(bed, 60, 250) - _band_db(carved, 60, 250)) < 0.2
