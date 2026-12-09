@@ -98,6 +98,8 @@ DOOR_OUT_DB_PER_S = 7.0             # 8: the music falls into an archival silenc
                                     # or more from a bed as loud as -36 dBFS (was 10: The Next Village's tails, 0.8-1.4 s)
 DOOR_OUT_DEPTH_DB = 42.0            # ... at least this far under its level, done by the voice's first word; then nothing
 DOOR_RATE_MIN, DOOR_RATE_MAX = 4.0, 10.0   # the door's rate is set per door from the music's level (bed.automate)
+LOW_EDGE_IN_S = 2.0                 # 8: the fall from the bed under speech into a radio "low" bed (pre-roll, longer for
+LOW_EDGE_OUT_S = RISE_S + 0.3       # ... a deep fall) and the rise out of it: edges, not judged as the bed beside them
 ARCHIVAL_MERGE_S = DOOR_OUT_DEPTH_DB / DOOR_OUT_DB_PER_S + RISE_S + GAP_MIN_S   # two archival voices closer than
                                     # this are one silence: the music has no time to come back between them
 ARCHIVAL_BEDS = ("silence", "low")  # 8: an archival line's bed (founder 2026-12-08): the score out, or a very low bed
@@ -506,6 +508,17 @@ def checks(music: dict, gmap: list[dict], *, auto: dict | None = None, silences=
     fall_s = DOOR_OUT_DEPTH_DB / DOOR_OUT_DB_PER_S
     door_win = ([(d["out_from_s"], d["in_to_s"]) for d in (auto or {}).get("doors", [])] if auto is not None and
                 "doors" in auto else [(s["start_s"] - fall_s, s["end_s"] + RISE_S) for s in gmap if s.get("door")])
+    # A60 8 "low": the automation's fall into a radio bed (A37's pre-roll, ending on its onset) and its rise after it
+    # are edges, not the bed: the speech beside them is judged outside them, like a door's
+    for k, s_ in enumerate(gmap):
+        if s_["cls"] != "low":
+            continue
+        if k > 0 and gmap[k - 1]["cls"] == "speech":
+            door_win.append((s_["start_s"] - LOW_EDGE_IN_S, s_["start_s"]))
+        if k + 1 < len(gmap) and gmap[k + 1]["cls"] == "speech":
+            # the bed rises back to speech level on A37's pre-roll, ending on the next voice's onset (inside the
+            # radio's last second), or, after a breath, on the rise
+            door_win.append((s_["end_s"] - PREROLL_S - 0.1, s_["end_s"] + LOW_EDGE_OUT_S))
 
     def outside_doors(a: float, b: float) -> tuple[float, float]:
         for d0, d1 in door_win:
