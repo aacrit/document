@@ -302,10 +302,17 @@ def automate(kp_raw: np.ndarray, gmap: list[dict], *, grid_s: float = SC.DUCK_GR
     louder bed. Returns {grid_s, gain_db (the curve on ``grid_s``), segments (each with raw_lufs, gain_db, need_db),
     reperform}."""
     segs = [dict(s) for s in gmap]
-    for s in segs:
+    for k, s in enumerate(segs):
         a, b = s["start_s"], s["end_s"]
         if s["cls"] == "transition":
             raw = peak(kp_raw, a, b)
+        elif s["cls"] == "gap" and s["dur_s"] >= GAP_MIN_S:
+            # the gap bed is set on its plateau, the span gap-lift judges (The Next Village, 2026-12-09: a 3.1 s gap
+            # whose 0.6 s plateau sat 3 dB under the gap's mean was automated to the mean and judged on the plateau)
+            pa, pb = _plateau(segs, k)
+            raw = level(kp_raw, pa, pb) if pb - pa >= PLATEAU_MIN_S else None
+            if raw is None:
+                raw = level(kp_raw, a, b)
         elif s["cls"] in ("speech", "gap", "source", "low"):
             raw = level(kp_raw, a, b)
         else:

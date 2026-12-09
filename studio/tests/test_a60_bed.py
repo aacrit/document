@@ -475,3 +475,15 @@ def test_narration_running_straight_into_radio_holds_its_bed_outside_the_edge():
     checks, _, _ = _run(music, gm)
     assert _get(checks, "bed-hold")["ok"], _get(checks, "bed-hold")["evidence"]
     assert all(c["ok"] for c in _all(checks, "bed-under-speech") + _all(checks, "bed-under-archival"))
+
+
+def test_a_short_gap_is_automated_on_its_plateau_the_span_gap_lift_judges():
+    """The Next Village (2026-12-09): a 3.1 s gap whose plateau is 3 dB under the gap's mean."""
+    T = 40.0
+    music = _at(_noise(T), -32.0)
+    a, b = int(16.0 * RATE), int(16.9 * RATE)
+    music[a:b] *= np.float32(10 ** (-4.0 / 20))            # the music dips across the plateau of the gap 14.4-17.5
+    gm = BD.gap_map(T, [(4.0, 14.4), (17.5, 30.0)], chapters=CH)
+    checks, auto, _ = _run(music, gm)
+    gl = [c for c in _all(checks, "gap-lift") if c["evidence"]["start_s"] == 14.4]
+    assert gl and gl[0]["ok"], gl
