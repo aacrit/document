@@ -4016,6 +4016,7 @@ def build_plan(film: Path, *, W: int, H: int, burn_subtitles: bool, journal: Jou
         # A60: the bed contract binds every scored film; its declared silences carry their why (8.2's are the engine's)
         "sound_contract": sound_contract, "silences_declared": sorted(declared, key=lambda d: d["start_s"]),
         "archival_lows": BD.archival_lows(play),
+        "phone_check_waiver": play.get("phone_check_waiver"),      # a residue granted by a ruling (score.phone_check)
         # 6.2 refined (2026-12-07): each reading line's credit state (computer, converted, archival)
         "read_kinds": VS.read_kinds(play),
         # RH-11: a human narrator's timing manifest (durations, extents, word times, hashes; never audio) and its
@@ -7779,7 +7780,7 @@ def build_mix(plan: dict, film: Path, journal: Journal, *, draft: bool = False,
         stems["duck100"] = stems["duck_grid"][: m // k * k].reshape(-1, k).mean(axis=1)
         stems["voice100"] = stems["voice_grid"][: m // k * k].reshape(-1, k).any(axis=1)
         # A29 refined: phone-check, on pass 1's voice (pass 2 only re-peaks the same lines) against the score as heard
-        stems["phone"] = SC.phone_check(voice, music * duck + amb, spans)
+        stems["phone"] = SC.phone_check(voice, music * duck + amb, spans, waiver=plan.get("phone_check_waiver"))
     clips_own = clips.copy() if stereo else None     # A58: the clips bus before the titles join it (the stems split it)
     t_off = level_title_audio(placed["titles"], t_ys, (voice + clips + music * duck + amb).astype(np.float32), clips,
                               journal, draft=draft)
