@@ -328,6 +328,13 @@ def test_remix_puts_the_new_sound_on_the_masters_picture_and_refuses_a_master_of
         return subprocess.run([R.ffmpeg(), "-v", "error", "-i", str(p), "-map", "0:v:0", "-c", "copy", "-f", "md5", "-"],
                               capture_output=True, text=True).stdout
     assert video(master) == video(new)
+    # a remixed master is a master (the release train, 2026-12-09): its sources.json records the remix's own run, not a
+    # draft, the master's sha256 and what it was remixed from, so --sources-only and release can read it as final
+    import json
+    doc = json.loads((tmp_path / "remix" / "sources.json").read_text(encoding="utf-8"))
+    assert doc["draft"] is False and doc["master_run"] == j.run and doc["master_sha256"] == R.sha256_file(new)
+    assert doc["remix_of"] == str(master)
+    assert R.master_was_draft(tmp_path / "remix") is False
     short = tmp_path / "short.mp4"
     subprocess.run([R.ffmpeg(), "-v", "error", "-y", "-i", str(master), "-c", "copy", "-t", "3", str(short)], check=True)
     with pytest.raises(R.Refused, match="--remix"):

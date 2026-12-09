@@ -6987,6 +6987,10 @@ SOUND_LINTS: dict[str, dict] = {
     "a60-unscored": {"class": "needs full mix", "why": "A60 (a warning), whether any music sounds in the mix"},
     "remix-master": {"class": "needs full mix", "why": "A60 --remix, the master's frames against the plan's"},
     "master-format": {"class": "needs full mix", "why": "7.5, A58, A60 --remix: the remuxed master's frames and channels"},
+    "archival-sync-rendered": {"class": "needs full mix", "why": "A33(1c) on the master: a --remix master's archival lines "
+                               "measured in it, as a full render's"},
+    "title-audio": {"class": "needs full mix", "why": "A40 on the master: a --remix master's series titles heard, as a full "
+                    "render's"},
 }
 
 TAKE_LINT_MODES = ("run", "off")
@@ -10793,6 +10797,26 @@ def render(film: Path | str, out: Path | str | None = None, *, height: int = 108
                           frames=[span["f0"], span["f1"]], file=mix_for_master.name)
         if remix is not None:                # A60 remix: the new sound on the existing master's picture
             rm = remux_master(remix, work / "mix-norm.wav", out / "master.mp4", plan, journal)
+            # A remixed master is a master: the same post-render checks as a full render's (A33(1c) archival sync on
+            # the new sound, A40 the titles heard), then its sources.json, so --sources-only and release can read
+            # whether it is final (the release train, 2026-12-09: a remix wrote none, and --sources-only refused it)
+            rmaster = out / "master.mp4"
+            with journal.unit("assembly", "sync-check", size={"driver": "items", "value": sum(
+                    1 for ln in plan["lines"] if ln.get("archival_audio") and ln.get("clip"))}):
+                sync_refusals = CL.rendered_sync_lints(journal, plan, rmaster, draft=draft)
+            if sync_refusals:
+                raise Refused(f"archival sync (post-render): {'; '.join(sync_refusals)} (GRAMMAR A33)")
+            title_refusals = title_audio_rendered(journal, plan, rmaster, span=None, draft=draft)
+            if title_refusals:
+                raise Refused(f"title-audio (post-render, A40): {'; '.join(title_refusals)}")
+            extra = {"loudness": public_loudness(loud, run_dir), "master": rmaster.name, "master_sha256": sha256_file(rmaster),
+                     "audio": {"channels": 2, "layout": "stereo", "codec": f"aac {MASTER_AUDIO_KBPS}k 48 kHz stereo"},
+                     "master_run": journal.run, "draft": bool(draft), "remix_of": str(remix)}
+            sources_path = out / "sources.json"
+            sources_path.write_text(json.dumps(sources_doc(plan, journal, extra), indent=2, ensure_ascii=False), encoding="utf-8")
+            desc_path = DSC.write_description(sources_path, DSC.REPO_FILMS)
+            journal.artifact("assembly", sources_path, role="sources")
+            journal.artifact("assembly", desc_path, role="description")
             journal.stage("assembly", "done", detail={"remix": str(remix)})
             summary = {"run": journal.run, "journal": str(journal.path), "mix": str(work / "mix-norm.wav"), "loudness": loud,
                        "master": str(out / "master.mp4"), "remix_of": str(remix), "frames": rm["frames"],
@@ -11257,7 +11281,7 @@ def main(argv=None) -> int:
     ap.add_argument("--remix", type=Path, default=None, metavar="MASTER",
                     help="A60: make the film's sound again (the pre-flight and the mix, no frames) and put it on this "
                          "existing master's picture without re-encoding it -> <out>/master.mp4; lints bind as on a "
-                         "final render (--draft makes them warnings); run --sources-only on <out> after")
+                         "final render (--draft makes them warnings); it writes <out>/sources.json")
     ap.add_argument("--mono", action="store_true",
                     help="the fallback: a mono programme and a mono master, as rendered before A58 (default: stereo)")
     a = ap.parse_args(argv)
