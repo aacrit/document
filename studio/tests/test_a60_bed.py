@@ -445,3 +445,20 @@ def test_the_door_gives_a_tail_of_1_5_s_from_any_bed_level(bed_lufs):
     checks, auto, _ = _run(music, gm, silences=sil)
     assert _get(checks, "silence-tail")["ok"], _get(checks, "silence-tail")["evidence"]
     assert _get(checks, "room-tone")["ok"]
+
+
+def test_a_door_s_tail_is_read_off_its_curve_not_the_music_s_note_to_note_swing():
+    """The Next Village (2026-12-09): note attacks 5 dB over the bed made the measured tail at a door 1.2 s though the
+    door fell for 2 s; the door's tail is read off the automation's curve, and a gap whose rise a door cuts short is
+    the door's (gap-rise)."""
+    T = 40.0
+    t = np.arange(int(T * RATE)) / RATE
+    swing = (10 ** ((5.0 * (np.sin(2 * np.pi * 1.7 * t) > 0.6)) / 20)).astype(np.float32)   # an attack every 0.6 s
+    music = _at(_noise(T) * swing, -36.0)
+    play = {"parts": [{"id": "ch-1", "lines": [{"id": "A1", "kind": "testimony", "archival_audio": True,
+                                                  "clip": "FV-1", "start_s": 24.0, "in_s": 0.0, "out_s": 6.0}]}]}
+    sil = BD.archival_silences(play)
+    gm = BD.gap_map(T, [(4.0, 18.5), (24.0, 30.0)], silences=sil, chapters=CH)   # the rise from 18.5 meets the door
+    checks, auto, _ = _run(music, gm, silences=sil)
+    assert _get(checks, "silence-tail")["ok"], _get(checks, "silence-tail")["evidence"]
+    assert _get(checks, "gap-rise")["ok"], _get(checks, "gap-rise")["evidence"]

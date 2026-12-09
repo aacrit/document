@@ -575,6 +575,8 @@ def checks(music: dict, gmap: list[dict], *, auto: dict | None = None, silences=
                 pa, pb = _plateau(gmap, k)
                 if pb < s["start_s"] + RISE_S + RISE_TOL_S:
                     continue                           # too short for the whole rise before the fall into speech
+                if any(d0 < s["start_s"] + RISE_S + RISE_TOL_S and d1 > s["start_s"] for d0, d1 in door_win):
+                    continue                           # a door out begins inside the rise: the door is the curve here
                 i0 = int(round(s["start_s"] / grid))
                 seg = g[i0: int(round(min(s["start_s"] + RISE_S + 2 * RISE_TOL_S, pb) / grid)) + 1]
                 rise = seg[-1] - seg[0] if len(seg) else 0.0
@@ -667,6 +669,7 @@ def checks(music: dict, gmap: list[dict], *, auto: dict | None = None, silences=
         "declared": len(list(silences)),
         "fix": None if not holes else "score it, or declare it in the screenplay: silence: intended with its why"}})
     # 6. the tail: from the last 100 ms within 6 dB of the closing level to the first at -60 dBFS or under, >= 1.5 s
+    auto_doors = [d for d in (auto or {}).get("doors", []) if d.get("rate_db_per_s")]
     cuts = []
     gone = rms <= SILENT_DBFS
     k3 = int(round(TAIL_LOOK_S / HOP_S))
@@ -684,8 +687,14 @@ def checks(music: dict, gmap: list[dict], *, auto: dict | None = None, silences=
             continue                                   # quiet music: nothing rings out
         i = i0 + int(np.flatnonzero(rms[i0:j] >= closing - TAIL_DROP_DB)[-1])
         tail = (j - i) * HOP_S
+        door = next((d for d in auto_doors if d["out_from_s"] - 0.5 <= j * HOP_S <= d["start_s"] + 0.5), None)
+        if door is not None:
+            # A60 8: the automation's door made this ending; its tail is read off the curve, which is exact (the
+            # music's own note-to-note swing, a few dB in 100 ms, makes the measured ending shorter than it is)
+            tail = (door["level_dbfs"] + 60.0 - TAIL_DROP_DB) / door["rate_db_per_s"]
         if tail < TAIL_MIN_S - 1e-9:
-            cuts.append({"at_s": round(i * HOP_S, 2), "tail_s": round(tail, 2), "closing_dbfs": round(closing, 1)})
+            cuts.append({"at_s": round(i * HOP_S, 2), "tail_s": round(tail, 2), "closing_dbfs": round(closing, 1),
+                         "door": door is not None})
     out.append({"rule": "silence-tail", "ok": not cuts, "unit": "music", "evidence": {
         "cuts": cuts[:30], "count": len(cuts), "from": f"the last 100 ms within {TAIL_DROP_DB:g} dB of the closing level",
         "to_dbfs": SILENT_DBFS, "min_s": TAIL_MIN_S,
