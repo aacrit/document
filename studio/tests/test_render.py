@@ -3940,3 +3940,32 @@ def test_a_speaker_whose_own_recording_plays_is_never_credited_no_recording(tmp_
     by = {r["id"]: r["credit"] for r in R.readings_doc(plan, durations=False)}
     assert by == {"V:R05": "original recording", "V:R-D": "Read by a computer voice.",
                   "V:R-J": "Read by a computer voice. No recording of M. A. Jinnah was used."}
+
+
+def test_a_shot_fades_out_to_black_and_its_own_sound_with_it():
+    # founder 2026-12-09 (The Next Village, O3 into the series titles): a shot's fade_out_s takes its picture to black
+    # and its own sound to silence over its last N seconds, both 0 at the out point; nothing before the fade changes
+    fps = 24
+    plan = {"fps": fps, "shots": [{"f0": 0, "f1": 240, "transition_in": {"type": "cut"}, "fade_out_s": 1.0},
+                                  {"f0": 240, "f1": 480, "transition_in": {"type": "cut"}}]}
+    assert R.picture_level(plan, 200, 0) == 1.0                     # 1.67 s before the out
+    mid = R.picture_level(plan, 228, 0)                             # 0.5 s before
+    assert 0.0 < mid < 1.0
+    assert R.picture_level(plan, 239, 0) < 0.1                      # the last frame, nearly black
+    assert R.picture_level(plan, 240, 1) == 1.0                     # the next shot is untouched
+    env = R.fade_out_env(R.AUDIO_RATE * 12, 0.0, 10.0, 1.0)
+    assert env[: R.AUDIO_RATE * 9].min() == 1.0 and env[R.AUDIO_RATE * 10:].max() == 0.0
+    assert 0.0 < env[int(R.AUDIO_RATE * 9.5)] < 1.0
+    assert R.fade_out_level(0.5, 1.0) == pytest.approx(env[int(R.AUDIO_RATE * 9.5)], abs=1e-3)
+    assert R.fade_out_level(2.0, 0.0) == 1.0
+
+
+def test_a_fade_out_outside_half_a_second_to_a_second_and_a_half_is_refused(tmp_path):
+    film = make_film(tmp_path / "film")
+    _edit_play(film, lambda p: _shot(p, "S3").update(fade_out_s=2.0))
+    with pytest.raises(R.Refused, match=r"fade-out \(S3\)"):
+        _plan(film)
+    film2 = make_film(tmp_path / "film2")
+    _edit_play(film2, lambda p: _shot(p, "S3").update(fade_out_s=1.0))
+    plan, _ = _plan(film2)
+    assert [s for s in plan["shots"] if s["id"] == "S3"][0]["fade_out_s"] == 1.0

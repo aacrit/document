@@ -3450,6 +3450,13 @@ def build_plan(film: Path, *, W: int, H: int, burn_subtitles: bool, journal: Jou
                      evidence={"from": shots[i - 1]["mark"], "to": s["mark"], "frames": round(ds * fps), "min_frames": need})
         elif tr.get("type") != "cut":
             lint("transition-known", False, unit=s["id"], evidence=tr, grammar="7.3")
+    for s in shots:                               # a shot's own fade to black (founder 2026-12-09): 0.5 to 1.5 s, at most half
+        if s.get("fade_out_s") is not None:      # the shot, and only into black or a cut (never under a dissolve's overlap)
+            fo = s.get("fade_out_s")
+            ok = isinstance(fo, (int, float)) and not isinstance(fo, bool) and 0.5 <= float(fo) <= 1.5 and float(fo) <= s["_dur"] / 2
+            lint("fade-out", ok, unit=s["id"], grammar="7.3, A36",
+                 evidence={"fade_out_s": fo, "min_s": 0.5, "max_s": 1.5, "dur_s": round(s["_dur"], 3),
+                           "fix": None if ok else "fade_out_s is 0.5 to 1.5 s and at most half the shot"})
     if lint_fail:
         raise Refused("lint failed: " + "; ".join(lint_fail))
     for i, s in enumerate(shots):
@@ -4878,7 +4885,25 @@ def picture_level(plan: dict, f: int, i: int) -> float:
             dt = shots[i + 1]["f0"] / fps - t
             if 0 < dt <= ds / 2:
                 level = min(level, M.dip_level(ds / 2 - dt, ds, fps=fps))
+    fo = float(shots[i].get("fade_out_s") or 0)
+    if fo > 0:                                  # a shot's own fade to black, ending at its out point (founder 2026-12-09)
+        level = min(level, fade_out_level(shots[i]["f1"] / fps - t, fo))
     return level
+
+
+def fade_out_env(n: int, at0: float, t_out: float, fade_s: float) -> np.ndarray:
+    """fade_out_level per sample for n samples starting at film time at0 (the shot's own sound)."""
+    t = at0 + np.arange(n, dtype=np.float64) / AUDIO_RATE
+    u = np.clip(1.0 - np.clip(t_out - t, 0.0, None) / fade_s, 0.0, 1.0)
+    return np.where(t_out - t >= fade_s, 1.0, np.clip(1.0 - u * u, 0.0, 1.0)).astype(np.float32)
+
+
+def fade_out_level(left_s: float, fade_s: float) -> float:
+    """Picture (and own-sound) level 0..1 ``left_s`` before a shot's out point through its ``fade_out_s``: 1 until the
+    fade begins, then down on the dip's release curve (ease-in), 0 at the out point."""
+    if fade_s <= 0 or left_s >= fade_s:
+        return 1.0
+    return max(0.0, 1.0 - M.ease_in_quad(1.0 - max(0.0, left_s) / fade_s))
 
 
 def compose(plan: dict, pics: Pictures, f: int, i: int, probe: dict | None = None) -> Image.Image:
@@ -7699,10 +7724,14 @@ def build_mix(plan: dict, film: Path, journal: Journal, *, draft: bool = False,
                 continue
             y, h, _ = segment_audio(g)           # A36: the clip's own sound, its edges carried past the cut and faded
             at0 = g["t_in"] - h / AUDIO_RATE
+            fo = float(s.get("fade_out_s") or 0)
+            if fo > 0:                           # the shot's fade_out_s: its own sound falls with its picture, 0 at the out
+                y = y * fade_out_env(len(y), at0, s["f1"] / fps_of(plan), fo)
             _place(clips, y, at0)
             if stereo:                           # A58: as recorded, its side through the same edges; a mono reel centred
                 if g.get("s") is not None:
-                    _place(s_clips, segment_audio(dict(g, x=g["s"]))[0], at0)
+                    ys = segment_audio(dict(g, x=g["s"]))[0]
+                    _place(s_clips, ys * fade_out_env(len(ys), at0, s["f1"] / fps_of(plan), fo) if fo > 0 else ys, at0)
                 how_read.append({"id": s["id"], "kind": "clip", "source": g.get("source"), "stereo": g.get("s") is not None})
             arch.append((int(round(at0 * AUDIO_RATE)), y, 0.0, s["id"]))
             journal.decision("assembly", f"{s['id']} plays its own sound with A36 edges",
