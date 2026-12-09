@@ -462,3 +462,16 @@ def test_a_door_s_tail_is_read_off_its_curve_not_the_music_s_note_to_note_swing(
     checks, auto, _ = _run(music, gm, silences=sil)
     assert _get(checks, "silence-tail")["ok"], _get(checks, "silence-tail")["evidence"]
     assert _get(checks, "gap-rise")["ok"], _get(checks, "gap-rise")["evidence"]
+
+
+def test_narration_running_straight_into_radio_holds_its_bed_outside_the_edge():
+    """Real World (2026-12-09): narration ending on the radio's first word; the fall to the -45 bed is the edge."""
+    T = 50.0
+    music = _at(_noise(T), -32.0)
+    play = {"parts": [{"id": "ch-1", "lines": [{"id": "R1", "kind": "testimony", "archival_audio": True,
+                                                  "clip": "RLR-1", "start_s": 20.0, "in_s": 0.0, "out_s": 12.0,
+                                                  "archival_bed": "low"}]}]}
+    gm = BD.gap_map(T, [(5.0, 20.0), (20.0, 32.0), (32.0, 44.0)], lows=BD.archival_lows(play), chapters=CH)
+    checks, _, _ = _run(music, gm)
+    assert _get(checks, "bed-hold")["ok"], _get(checks, "bed-hold")["evidence"]
+    assert all(c["ok"] for c in _all(checks, "bed-under-speech") + _all(checks, "bed-under-archival"))
