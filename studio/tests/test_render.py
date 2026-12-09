@@ -3955,8 +3955,12 @@ def test_a_shot_fades_out_to_black_and_its_own_sound_with_it():
     assert R.picture_level(plan, 240, 1) == 1.0                     # the next shot is untouched
     env = R.fade_out_env(R.AUDIO_RATE * 12, 0.0, 10.0, 1.0)
     assert env[: R.AUDIO_RATE * 9].min() == 1.0 and env[R.AUDIO_RATE * 10:].max() == 0.0
-    assert 0.0 < env[int(R.AUDIO_RATE * 9.5)] < 1.0
-    assert R.fade_out_level(0.5, 1.0) == pytest.approx(env[int(R.AUDIO_RATE * 9.5)], abs=1e-3)
+    assert env[int(R.AUDIO_RATE * 9.5)] == pytest.approx(10 ** (R.EDGE_FLOOR_DBFS * 0.5 / 20), rel=1e-3)
+    # the sound falls straight in dB, never by a step over A36's limit in any 50 ms
+    db = 20 * np.log10(np.maximum(env[: R.AUDIO_RATE * 10], 1e-9))
+    w = int(0.05 * R.AUDIO_RATE)
+    assert (db[:-w] - db[w:]).max() <= R.EDGE_STEP_MAX_DB
+    assert 0.0 < R.fade_out_level(0.5, 1.0) < 1.0
     assert R.fade_out_level(2.0, 0.0) == 1.0
 
 
