@@ -2299,7 +2299,8 @@ def _offline_a60(play, placed, take, take_y, spans, own, voice100, end, n):
                              "end_s": float(sh[-1]["start_s"]) + float(sh[-1]["dur_s"])})
     gmap = BD.gap_map(end, spans, sources=own, silences=declared, transitions=doors, featured=featured,
                       chapters=chapters, lows=BD.archival_lows(play))
-    auto = BD.automate(BD.grids(music)["kp"], gmap)
+    _g = BD.grids(music)
+    auto = BD.automate(_g["kp"], gmap, rms_raw=_g["rms_db"])
     gain = BD.gain_at_rate(auto, n)
     played = music * gain
     checks = BD.checks(BD.grids(played), gmap, auto=auto, silences=declared, sources=own, voice100=voice100,

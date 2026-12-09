@@ -7728,7 +7728,8 @@ def build_mix(plan: dict, film: Path, journal: Journal, *, draft: bool = False,
         # A60: the bed contract. One level-automation curve replaces the 9 dB duck: steady under speech, rising in the
         # gaps, a door at each transition, measured on the score as performed (bed.automate)
         gmap = a60_gap_map(plan, spans, sources=own_sound)
-        auto = BD.automate(BD.grids(music)["kp"], gmap)
+        _g = BD.grids(music)
+        auto = BD.automate(_g["kp"], gmap, rms_raw=_g["rms_db"])
         duck = BD.gain_at_rate(auto, len(music))
         a60 = {"gmap": gmap, "auto": auto}
         journal.decision("assembly", f"A60: the music's level automation over {len(gmap)} segments",

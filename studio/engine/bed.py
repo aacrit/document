@@ -97,7 +97,7 @@ DOOR_OUT_DB_PER_S = 7.0             # 8: the music falls into an archival silenc
                                     # slow enough that the tail (6 dB under the closing level to -60 dBFS) takes 1.5 s
                                     # or more from a bed as loud as -36 dBFS (was 10: The Next Village's tails, 0.8-1.4 s)
 DOOR_OUT_DEPTH_DB = 42.0            # ... at least this far under its level, done by the voice's first word; then nothing
-DOOR_RATE_MIN, DOOR_RATE_MAX = 4.0, 10.0   # the door's rate is set per door from the music's level (bed.automate)
+DOOR_RATE_MIN, DOOR_RATE_MAX = 4.0, 12.0   # the door's rate is set per door from the music's level (bed.automate)
 LOW_EDGE_IN_S = 2.0                 # 8: the fall from the bed under speech into a radio "low" bed (pre-roll, longer for
 LOW_EDGE_OUT_S = RISE_S + 0.3       # ... a deep fall) and the rise out of it: edges, not judged as the bed beside them
 ARCHIVAL_MERGE_S = DOOR_OUT_DEPTH_DB / DOOR_OUT_DB_PER_S + RISE_S + GAP_MIN_S   # two archival voices closer than
@@ -290,7 +290,7 @@ def _fall_len(delta_db: float, base: float) -> float:
     return max(base, abs(delta_db) * math.pi / (20.0 * SLOPE_MAX_DB) * 1.05)
 
 
-def automate(kp_raw: np.ndarray, gmap: list[dict], *, grid_s: float = SC.DUCK_GRID_S) -> dict:
+def automate(kp_raw: np.ndarray, gmap: list[dict], *, grid_s: float = SC.DUCK_GRID_S, rms_raw=None) -> dict:
     """The level automation for the music under A60, from the score as performed (``kp_raw``: its 100 ms
     K-weighted powers, before any gain). Each segment gets one gain: speech and a source's sound to the bed under
     speech, a gap to the gap bed, a transition's peak to TRANSITION_TARGET_LUFS, a featured cue its own level (0 dB),
@@ -406,15 +406,31 @@ def automate(kp_raw: np.ndarray, gmap: list[dict], *, grid_s: float = SC.DUCK_GR
                 continue                               # the music has already ended: nothing to open
         # the rate is set by the music's own level as it plays before the door (B, its loudest second of the 3 s
         # before the voice, after the automation): silence-tail times the tail from 6 dB under the closing level to
-        # -60 dBFS, so a fall at (B + 57) / 2.2 dB/s, straight in dB, gives it 1.5 s or more from any bed in A60's
+        # -60 dBFS within a 3 s look-back, so a fall from B to -60 in about 2.8 s, straight in dB, gives 1.5 s or more in A60's
         # range, whether the closing level is the bed itself (a fast fall) or a point on the fall (a slow one)
-        i = _i(a)
-        kg = np.interp(np.arange(max(0, i - 30), i) * HOP_S, t, g) if i > 0 else np.zeros(0)
-        pre = np.asarray(kp_raw[max(0, i - 30): i], np.float64) * 10 ** (kg / 10)
-        sec = np.convolve(pre, np.ones(10) / 10, mode="valid") if len(pre) >= 10 else pre
-        B = float(lufs(sec.max())) if len(sec) and sec.max() > 0 else SILENT_DBFS
-        rate = float(np.clip((B + 57.0) / 2.2, DOOR_RATE_MIN, DOOR_RATE_MAX))
-        depth = float(max(DOOR_OUT_DEPTH_DB, B + 80.0))    # to -80 dBFS or under: room tone only inside
+        def level_before(e: float) -> float:
+            """The music's loudest second, as played (before this door), in the 3 s before ``e``."""
+            j = _i(e)
+            kg = np.interp(np.arange(max(0, j - 30), j) * HOP_S, t, g) if j > 0 else np.zeros(0)
+            if rms_raw is not None:                    # in dBFS, as silence-tail judges it (grids' rms_db)
+                pre = 10 ** ((np.asarray(rms_raw[max(0, j - 30): j], np.float64) + kg) / 10)
+                to_db = SC._db
+            else:                                      # K-weighted (LUFS), when only kp is given
+                pre = np.asarray(kp_raw[max(0, j - 30): j], np.float64) * 10 ** (kg / 10)
+                to_db = lufs
+            sec = np.convolve(pre, np.ones(10) / 10, mode="valid") if len(pre) >= 10 else pre
+            return float(to_db(sec.max())) if len(sec) and sec.max() > 0 else SILENT_DBFS
+
+        # the level where the fall begins sets its rate (the gap before a voice may still be rising there), found
+        # by two passes: the music's level before the silence, then before the fall that level implies
+        B = level_before(a)
+        for _ in range(2):
+            rate = float(np.clip((B + 60.0) / 2.8, DOOR_RATE_MIN, DOOR_RATE_MAX))
+            depth = float(max(DOOR_OUT_DEPTH_DB, B + 80.0))    # to -80 dBFS or under: room tone only inside
+            B = min(level_before(a), level_before(a - depth / rate + 1.0))
+        rate = float(np.clip((B + 60.0) / 2.8, DOOR_RATE_MIN, DOOR_RATE_MAX))   # from B to -60 in about 2.8 s:
+                                                       # the closing level is the bed itself, the tail 1.7 s or more
+        depth = float(max(DOOR_OUT_DEPTH_DB, B + 80.0))
         fs = depth / rate
         doors.append({"start_s": a, "end_s": b, "out_from_s": round(max(0.0, a - fs), 3),
                       "in_to_s": round(b + RISE_S, 3) if s.get("door") else b, "archival": bool(s.get("door")),
@@ -710,8 +726,9 @@ def checks(music: dict, gmap: list[dict], *, auto: dict | None = None, silences=
         door = next((d for d in auto_doors if d["out_from_s"] - 0.5 <= j * HOP_S <= d["start_s"] + 0.5), None)
         if door is not None:
             # A60 8: the automation's door made this ending; its tail is read off the curve, which is exact (the
-            # music's own note-to-note swing, a few dB in 100 ms, makes the measured ending shorter than it is)
-            tail = (door["level_dbfs"] + 60.0 - TAIL_DROP_DB) / door["rate_db_per_s"]
+            # music's own note-to-note swing, a few dB in 100 ms, makes the measured ending shorter than it is):
+            # from 6 dB under the measured closing level to -60 dBFS at the door's rate
+            tail = (closing + 60.0 - TAIL_DROP_DB) / door["rate_db_per_s"]    # from 6 dB under the closing level
         if tail < TAIL_MIN_S - 1e-9:
             cuts.append({"at_s": round(i * HOP_S, 2), "tail_s": round(tail, 2), "closing_dbfs": round(closing, 1),
                          "door": door is not None})
