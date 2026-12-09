@@ -3959,11 +3959,16 @@ def build_plan(film: Path, *, W: int, H: int, burn_subtitles: bool, journal: Jou
     auto_8_2 = BD.auto_silences(shots, play.get("moments", []), fps, card_kind=card_kind)
     declared += auto_8_2
     silences += [(d["start_s"], d["end_s"]) for d in auto_8_2]
+    # A60 8 (founder 2026-12-08): an archival voice is heard alone, the score out under it, with doors
+    auto_archival = BD.archival_silences(play, declared=declared)
+    declared += auto_archival
+    silences += [(d["start_s"], d["end_s"]) for d in auto_archival]
     sound_contract = BD.CONTRACT if any(c.get("kind") == "music" for c in cues) else None
     if sound_contract:
         decl = BD.declaration_problems(play)
         lint("silence-declared", not decl, unit="silences", grammar="A60 (5)", severity="warn" if draft else "block",
              evidence={"problems": decl[:30], "count": len(decl), "declared": len(declared), "auto_8_2": auto_8_2,
+                       "auto_archival": auto_archival,
                        "fix": None if not decl else "every silence: intended states its why, and ends after it starts"})
     # A40: the series titles, a pre-rendered master played as it is after the cold open (studio/engine/titles.py)
     titles = TS.plan_lints(lint, journal, play, shots, assets, lines=lines, texts=texts, cues=cues, vl=vl, silences=silences,
@@ -7722,7 +7727,8 @@ def build_mix(plan: dict, film: Path, journal: Journal, *, draft: bool = False,
         duck = BD.gain_at_rate(auto, len(music))
         a60 = {"gmap": gmap, "auto": auto}
         journal.decision("assembly", f"A60: the music's level automation over {len(gmap)} segments",
-                         "A60: the bed under speech at -35 LUFS, -28 in the gaps, the doors at -26; lifted at most "
+                         f"A60: the bed under speech at {BD.BED_SPEECH_LUFS:g} LUFS, {BD.BED_GAP_LUFS:g} in the gaps, the doors at "
+                         f"{BD.TRANSITION_TARGET_LUFS:g}, the score out under an archival voice; lifted at most "
                          f"{BD.LIFT_MAX_DB:g} dB, a span short by more is returned for re-performance", unit="music",
                          evidence={"segments": [{k: s.get(k) for k in ("start_s", "end_s", "cls", "chapter", "raw_lufs",
                                                                        "gain_db", "need_db")} for s in auto["segments"]],

@@ -63,8 +63,8 @@ def test_the_gap_map_holds_short_gaps_and_lets_a_declared_silence_win():
     assert next(s for s in gm if s["cls"] == "silence")["why"] == "rule 8.2"
     sheet = BD.cue_sheet(gm)
     assert {r["class"] for r in sheet} == {"bed-gap", "bed-speech", "transition", "silence"}
-    assert next(r for r in sheet if r["class"] == "bed-speech")["window_lufs"] == [-37.0, -33.0]
-    assert next(r for r in sheet if r["class"] == "transition")["window_lufs"] == [-27.0, -24.0]
+    assert next(r for r in sheet if r["class"] == "bed-speech")["window_lufs"] == [-41.0, -37.0]   # -39 +-2 (founder 2026-12-08; was -35)
+    assert next(r for r in sheet if r["class"] == "transition")["window_lufs"] == [-31.0, -28.0]
 
 
 # --------------------------------------------------------------------------
@@ -78,9 +78,9 @@ def test_a_steady_score_is_automated_into_both_windows_and_passes():
     fails = [(c["rule"], c["unit"], c["evidence"].get("fix")) for c in checks if not c["ok"]]
     assert fails == []
     sp = _all(checks, "bed-under-speech")
-    assert len(sp) == 2 and all(-37 <= c["evidence"]["level_lufs"] <= -33 for c in sp)
+    assert len(sp) == 2 and all(-41 <= c["evidence"]["level_lufs"] <= -37 for c in sp)
     gp = _all(checks, "gap-lift")
-    assert gp and all(-30 <= c["evidence"]["level_lufs"] <= -26 for c in gp)
+    assert gp and all(-34 <= c["evidence"]["level_lufs"] <= -30 for c in gp)
     assert _get(checks, "gap-rise")["evidence"]["judged"] >= 1 and _get(checks, "bed-hold")["ok"]
     assert auto["reperform"] == []
     # A37 still holds: no fall steeper than 2 dB in 100 ms
@@ -88,7 +88,7 @@ def test_a_steady_score_is_automated_into_both_windows_and_passes():
 
 
 def test_a_bed_too_quiet_to_lift_is_returned_for_re_performance():
-    music = _at(_noise(40.0), -46.0)                  # Real World's founder take sat at about -43 LUFS
+    music = _at(_noise(40.0), -50.0)                  # 11 dB under the -39 bed: more than the 6 dB lift
     gm = BD.gap_map(40.0, SPEECH, chapters=CH)
     checks, auto, _ = _run(music, gm)
     sp = _all(checks, "bed-under-speech")
@@ -151,7 +151,7 @@ def test_transitions_stand_over_the_gap_bed_and_agree_with_each_other():
     checks, auto, played = _run(music, gm, chapters=chapters)
     td = _all(checks, "transition-door")
     assert len(td) == 2 and all(c["ok"] for c in td), [c["evidence"] for c in td]
-    assert all(-27 <= c["evidence"]["peak_lufs"] <= -24 for c in td)
+    assert all(-31 <= c["evidence"]["peak_lufs"] <= -28 for c in td)
     assert _get(checks, "transition-consistency")["ok"]
     # one door 4 dB louder than the other: out of the band, and the two disagree
     g = np.asarray(auto["gain_db"]).copy()
@@ -342,3 +342,50 @@ def test_the_gapmap_command_writes_the_gap_map_and_the_cue_sheet(film_safe, tmp_
     doc = json.loads((tmp_path / "gapmap.json").read_text(encoding="utf-8"))
     assert doc["contract"] == "A60" and doc["gap_map"] and len(doc["cue_sheet"]) == len(doc["gap_map"])
     assert doc["summary"]["speech"] > 0 and doc["summary"]["gap"] > 0
+
+
+# --------------------------------------------------------------------------
+# 8: an archival voice is heard alone (founder 2026-12-08, "some places deserve silence")
+# --------------------------------------------------------------------------
+
+def test_archival_voices_are_declared_silences_merged_when_close_and_a_ruling_can_keep_the_bed():
+    play = {"parts": [{"id": "ch-1", "lines": [
+        {"id": "N1", "kind": "narration", "start_s": 2.0},
+        {"id": "A1", "kind": "testimony", "archival_audio": True, "clip": "FV-1", "start_s": 20.0, "in_s": 3.0,
+         "out_s": 13.0},                                   # 20 to 30
+        {"id": "A2", "kind": "testimony", "archival_audio": True, "clip": "FV-1", "start_s": 32.0, "in_s": 40.0,
+         "out_s": 45.0},                                   # 32 to 37: 2 s after A1, no time for the music: one silence
+        {"id": "A3", "kind": "testimony", "archival_audio": True, "clip": "FV-2", "start_s": 60.0, "in_s": 0.0,
+         "out_s": 8.0, "score_under": True},               # a ruling keeps the bed under this one
+        {"id": "R1", "kind": "testimony", "start_s": 80.0}]}]}    # a reading (no archival audio): the bed stays
+    out = BD.archival_silences(play)
+    assert [(d["start_s"], d["end_s"], d["unit"]) for d in out] == [(20.0, 37.0, "A1+A2")]
+    assert out[0]["door"] and out[0]["why"] == BD.ARCHIVAL_WHY
+    assert BD.declaration_problems({"parts": [], "moments": [dict(out[0], silence="intended")]}) == []
+    # already inside a declared silence: left to it
+    assert BD.archival_silences(play, declared=[{"start_s": 19.0, "end_s": 40.0, "why": "x"}]) == []
+
+
+def test_the_score_leaves_an_archival_voice_through_doors_and_every_a60_lint_holds():
+    T = 60.0
+    music = _at(_noise(T), -32.0)
+    speech = [(4.0, 16.0), (24.0, 34.0), (44.0, 56.0)]   # narration, the archival voice, narration
+    ch = [{"id": "ch-1", "start_s": 0.0, "end_s": T}]
+    play = {"parts": [{"id": "ch-1", "lines": [{"id": "A1", "kind": "testimony", "archival_audio": True,
+                                                  "clip": "FV-1", "start_s": 24.0, "in_s": 0.0, "out_s": 10.0}]}]}
+    sil = BD.archival_silences(play)
+    gm = BD.gap_map(T, speech, silences=sil, chapters=ch)
+    seg = next(s for s in gm if s["cls"] == "silence")
+    assert seg["door"] and (seg["start_s"], seg["end_s"]) == (24.0, 34.0)
+    checks, auto, played = _run(music, gm, silences=sil, chapters=ch)
+    fails = [(c["rule"], c["unit"], c["evidence"].get("fix")) for c in checks if not c["ok"]]
+    assert fails == []
+    g, grid = np.asarray(auto["gain_db"]), auto["grid_s"]
+    at = lambda s: float(g[int(round(s / grid))])                                       # noqa: E731
+    assert at(25.0) <= at(19.0) - BD.DOOR_OUT_DEPTH_DB + 0.1 and at(33.5) == at(25.0)  # nothing under the voice
+    assert at(24.0 - 0.1) < at(19.0) - 40.0                                             # all but gone by its first word
+    assert auto["doors"] and auto["doors"][0]["out_from_s"] == pytest.approx(24.0 - 5.0)
+    # the tail is the fall itself: 1.5 s or more (silence-tail passed above), and no fall steeper than A37's 2 dB/100 ms
+    assert SC.duck_slopes(10 ** (g / 20))["attack_db_per_100ms"] <= SC.DUCK_ATTACK_MAX_DB + 1e-6
+    # it comes back after the voice, on the rise, to the gap bed
+    assert at(34.0 + BD.RISE_S + 0.5) > at(34.0 + 0.2) + 30.0
