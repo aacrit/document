@@ -137,7 +137,8 @@ def _film(tmp_path):
 def test_build_mix_carves_under_speech_so_the_phone_check_passes_and_the_bed_and_the_image_hold(tmp_path, monkeypatch):
     film = _film(tmp_path)
     # a stricter phone margin than the house's 15 dB, so this small fixture's bed needs the carve to meet it
-    monkeypatch.setattr(SC, "PHONE_VOICE_MARGIN_DB", 20.0)
+    # (24 dB since the bed under speech went to -39, founder 2026-12-08: 4 dB more, as the bed is 4 dB quieter)
+    monkeypatch.setattr(SC, "PHONE_VOICE_MARGIN_DB", 24.0)
 
     def mix(cap):
         monkeypatch.setattr(BD, "CARVE_MAX_DB", cap)
@@ -156,7 +157,7 @@ def test_build_mix_carves_under_speech_so_the_phone_check_passes_and_the_bed_and
     rec = stems["a60"]["carve"]
     assert rec["carved"] >= 1 and rec["capped"] == 0 and -15.0 <= rec["deepest_db"] < 0
     assert any(e["kind"] == "decision" and "dialogue carve" in e["what"] for e in J.read(j.path))
-    # the bed's broadband level under speech, judged before the carve, holds at -35 +- 2
+    # the bed's broadband level under speech, judged before the carve, holds at -39 +- 2
     sp = [c for c in BD.checks(stems["a60"]["music"], stems["a60"]["gmap"], auto=stems["a60"]["auto"],
                                chapters=R.a60_chapters(plan)) if c["rule"] == "bed-under-speech"]
     assert sp and all(c["ok"] for c in sp)

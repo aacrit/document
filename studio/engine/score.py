@@ -2290,6 +2290,7 @@ def _offline_a60(play, placed, take, take_y, spans, own, voice100, end, n):
                 featured.append((float(sp["start_s"]), float(sp["end_s"])))
     declared = [{"start_s": float(x["start_s"]), "end_s": float(x["end_s"]), "why": x.get("why")}
                 for x in film_cues(play) + list(play.get("moments", [])) if x.get("silence") == "intended"]
+    declared += BD.archival_silences(play, declared=declared)          # A60 8: an archival voice is heard alone
     chapters = []
     for part in play["parts"]:
         sh = [s for s in part.get("shots", []) if s.get("dur_s") is not None and s.get("start_s") is not None]
