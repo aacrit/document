@@ -77,7 +77,8 @@ TRANSITION_SPREAD_DB = 1.5          # 3: every transition within this of the fil
 NEIGHBOUR_S = 10.0                  # 3: the gap bed beside a transition is looked for within 10 s
 COVERAGE_VOICED = 0.85              # 4
 COVERAGE_UNVOICED = 0.80            # 4
-PRESENT_LUFS = -45.0                # 4: music is present at -45 LUFS short-term or over
+PRESENT_LUFS = -49.0                # 4: music is present at -49 LUFS short-term or over (10 dB under the bed under
+                                    # speech; moved down 4 dB with it, 2026-12-08; was -45)
 SILENCE_MAX_S = 1.5                 # 5: a stretch with no voice, no music and no source sound over this is declared
 SILENT_DBFS = -60.0                 # 5, 6: music at or under -60 dBFS (100 ms RMS, mid) is not sounding
 TAIL_FROM_DBFS = -45.0              # 6: music whose closing level is under this has nothing to ring out
@@ -92,8 +93,10 @@ HOLD_TOL_DB = 1.0                   # bed-hold: the curve moves at most 1 dB ins
 AUTO_WHY = "rule 8.2"               # 8.2's silences, declared by the engine
 ARCHIVAL_WHY = ("an archival voice is heard alone: the score is out under a real recorded voice (founder ruling "
                 "2026-12-08, \"some places deserve silence\"; A60 8)")
-DOOR_OUT_DB_PER_S = 10.0            # 8: the music falls into an archival silence at this rate (eased in, linear in dB)
-DOOR_OUT_DEPTH_DB = 50.0            # ... this far under its level, done by the voice's first word; then nothing
+DOOR_OUT_DB_PER_S = 7.0             # 8: the music falls into an archival silence at this rate (eased in, linear in dB):
+                                    # slow enough that the tail (6 dB under the closing level to -60 dBFS) takes 1.5 s
+                                    # or more from a bed as loud as -36 dBFS (was 10: The Next Village's tails, 0.8-1.4 s)
+DOOR_OUT_DEPTH_DB = 42.0            # ... this far under its level, done by the voice's first word (6 s); then nothing
 ARCHIVAL_MERGE_S = DOOR_OUT_DEPTH_DB / DOOR_OUT_DB_PER_S + RISE_S + GAP_MIN_S   # two archival voices closer than
                                     # this are one silence: the music has no time to come back between them
 ARCHIVAL_BEDS = ("silence", "low")  # 8: an archival line's bed (founder 2026-12-08): the score out, or a very low bed
@@ -377,22 +380,32 @@ def automate(kp_raw: np.ndarray, gmap: list[dict], *, grid_s: float = SC.DUCK_GR
     # pass 3, A60 8: an archival voice alone. The music falls out before it (linear in dB at DOOR_OUT_DB_PER_S, eased
     # in, DOOR_OUT_DEPTH_DB deep by the voice's first word: the tail is the fall itself), stays that far down through
     # it (room tone only), and comes back after it on the rise (RISE_S, eased) to what follows; the lower curve wins
+    # (A60 6, the same door out, for any declared silence the score still sounds into: the music never ends by a
+    # cut, whatever the performance left there; the music comes back by its own composition after such a silence)
     fall_s = DOOR_OUT_DEPTH_DB / DOOR_OUT_DB_PER_S
     doors = []
     for k, s in enumerate(segs):
-        if not s.get("door"):
+        if s["cls"] != "silence":
             continue
         a, b = s["start_s"], s["end_s"]
+        if not s.get("door"):
+            i = _i(a)
+            pre = np.asarray(kp_raw[max(0, i - 3): i], np.float64)
+            kg = min(n - 1, max(0, int(round((a - 0.3) / grid_s))))
+            if not len(pre) or float(lufs(pre.mean())) + float(g[kg]) <= SILENT_DBFS:
+                continue                               # the music has already ended: nothing to open
         doors.append({"start_s": a, "end_s": b, "out_from_s": round(max(0.0, a - fall_s), 3),
-                      "in_to_s": round(b + RISE_S, 3)})
+                      "in_to_s": round(b + RISE_S, 3) if s.get("door") else b, "archival": bool(s.get("door"))})
         k0 = min(n - 1, max(0, int(round((a - fall_s) / grid_s))))
         g0 = float(g[k0])
         sel = (t >= a - fall_s - 1e-9) & (t < a - 1e-9)
         u = (t[sel] - (a - fall_s)) / fall_s
         ease = np.where(u < 0.2, u * u / 0.4, u - 0.1) / 0.9           # a soft start, then the steady fall
         g[sel] = np.minimum(g[sel], g0 - DOOR_OUT_DEPTH_DB * ease)
-        low = g0 - DOOR_OUT_DEPTH_DB                    # 50 dB under the bed: nothing of the music is heard
+        low = g0 - DOOR_OUT_DEPTH_DB                    # 42 dB under the bed: nothing of the music is heard
         g[(t >= a - 1e-9) & (t < b - 1e-9)] = low
+        if not s.get("door"):
+            continue                                   # a declared silence's music returns by its composition
         k1 = min(n - 1, int(round((b + RISE_S) / grid_s)))
         g1 = float(g[k1])
         sel = (t >= b - 1e-9) & (t < b + RISE_S - 1e-9)
@@ -479,7 +492,8 @@ def checks(music: dict, gmap: list[dict], *, auto: dict | None = None, silences=
     # A60 8: the doors around an archival silence (the fall out before it, the rise after it) are not the bed: the
     # speech beside them is judged outside them
     fall_s = DOOR_OUT_DEPTH_DB / DOOR_OUT_DB_PER_S
-    door_win = [(s["start_s"] - fall_s, s["end_s"] + RISE_S) for s in gmap if s.get("door")]
+    door_win = ([(d["out_from_s"], d["in_to_s"]) for d in (auto or {}).get("doors", [])] if auto is not None and
+                "doors" in auto else [(s["start_s"] - fall_s, s["end_s"] + RISE_S) for s in gmap if s.get("door")])
 
     def outside_doors(a: float, b: float) -> tuple[float, float]:
         for d0, d1 in door_win:
