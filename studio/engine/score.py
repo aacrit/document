@@ -2298,7 +2298,7 @@ def _offline_a60(play, placed, take, take_y, spans, own, voice100, end, n):
             chapters.append({"id": part.get("id"), "start_s": float(sh[0]["start_s"]),
                              "end_s": float(sh[-1]["start_s"]) + float(sh[-1]["dur_s"])})
     gmap = BD.gap_map(end, spans, sources=own, silences=declared, transitions=doors, featured=featured,
-                      chapters=chapters)
+                      chapters=chapters, lows=BD.archival_lows(play))
     auto = BD.automate(BD.grids(music)["kp"], gmap)
     gain = BD.gain_at_rate(auto, n)
     played = music * gain

@@ -348,7 +348,7 @@ def test_the_gapmap_command_writes_the_gap_map_and_the_cue_sheet(film_safe, tmp_
 # 8: an archival voice is heard alone (founder 2026-12-08, "some places deserve silence")
 # --------------------------------------------------------------------------
 
-def test_archival_voices_are_declared_silences_merged_when_close_and_a_ruling_can_keep_the_bed():
+def test_archival_voices_are_declared_silences_merged_when_close_and_radio_can_hold_a_low_bed():
     play = {"parts": [{"id": "ch-1", "lines": [
         {"id": "N1", "kind": "narration", "start_s": 2.0},
         {"id": "A1", "kind": "testimony", "archival_audio": True, "clip": "FV-1", "start_s": 20.0, "in_s": 3.0,
@@ -356,7 +356,7 @@ def test_archival_voices_are_declared_silences_merged_when_close_and_a_ruling_ca
         {"id": "A2", "kind": "testimony", "archival_audio": True, "clip": "FV-1", "start_s": 32.0, "in_s": 40.0,
          "out_s": 45.0},                                   # 32 to 37: 2 s after A1, no time for the music: one silence
         {"id": "A3", "kind": "testimony", "archival_audio": True, "clip": "FV-2", "start_s": 60.0, "in_s": 0.0,
-         "out_s": 8.0, "score_under": True},               # a ruling keeps the bed under this one
+         "out_s": 8.0, "archival_bed": "low"},             # radio chatter: a very low bed (Real World, 2026-12-08)
         {"id": "R1", "kind": "testimony", "start_s": 80.0}]}]}    # a reading (no archival audio): the bed stays
     out = BD.archival_silences(play)
     assert [(d["start_s"], d["end_s"], d["unit"]) for d in out] == [(20.0, 37.0, "A1+A2")]
@@ -364,6 +364,29 @@ def test_archival_voices_are_declared_silences_merged_when_close_and_a_ruling_ca
     assert BD.declaration_problems({"parts": [], "moments": [dict(out[0], silence="intended")]}) == []
     # already inside a declared silence: left to it
     assert BD.archival_silences(play, declared=[{"start_s": 19.0, "end_s": 40.0, "why": "x"}]) == []
+    assert BD.archival_lows(play) == [{"start_s": 60.0, "end_s": 68.0, "unit": "A3"}]
+    assert BD.archival_bed_problems(play) == []
+    play["parts"][0]["lines"][3]["archival_bed"] = "quiet"
+    assert [x["unit"] for x in BD.archival_bed_problems(play)] == ["A3"]
+
+
+def test_a_low_bed_under_radio_sits_at_minus_45_and_every_a60_lint_holds():
+    T = 60.0
+    music = _at(_noise(T), -32.0)
+    speech = [(4.0, 16.0), (24.0, 40.0), (48.0, 56.0)]   # narration, the radio tape, narration
+    ch = [{"id": "ch-1", "start_s": 0.0, "end_s": T}]
+    play = {"parts": [{"id": "ch-1", "lines": [{"id": "R1", "kind": "testimony", "archival_audio": True,
+                                                  "clip": "RLR-1", "start_s": 24.0, "in_s": 0.0, "out_s": 16.0,
+                                                  "archival_bed": "low"}]}]}
+    lows = BD.archival_lows(play)
+    gm = BD.gap_map(T, speech, lows=lows, chapters=ch)
+    assert ("low", 24.0, 40.0) in [(s["cls"], s["start_s"], s["end_s"]) for s in gm]
+    assert next(r for r in BD.cue_sheet(gm) if r["class"] == "bed-archival-low")["window_lufs"] == [-47.0, -43.0]
+    checks, auto, played = _run(music, gm, chapters=ch)
+    fails = [(c["rule"], c["unit"], c["evidence"].get("fix")) for c in checks if not c["ok"]]
+    assert fails == []
+    low = _all(checks, "bed-under-archival")
+    assert len(low) == 1 and -47 <= low[0]["evidence"]["level_lufs"] <= -43
 
 
 def test_the_score_leaves_an_archival_voice_through_doors_and_every_a60_lint_holds():
