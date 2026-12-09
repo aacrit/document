@@ -515,3 +515,18 @@ def test_a_phone_check_waiver_passes_only_the_residue_it_names():
     wrong = dict(w, windows=[{"at_s": 70.0, "margin_db": 10.0}])
     ev = SC.phone_check(voice, music, spans, waiver=wrong)["checks"][0]
     assert not ev["ok"] and ev["evidence"]["waiver"]["unmatched"]
+
+
+def test_a_short_gap_after_a_featured_cue_does_not_step_down_before_the_voice():
+    """The Next Village (2026-12-09): featured (0 dB) -> a 0.5 s gap (cut) -> speech (lifted): the pre-roll rise
+    started from the gap's level, so the curve stepped down at its start (duck-slope attack 2.01 at 469.0 s)."""
+    T = 40.0
+    music = _at(_noise(T), -40.0)                                                  # a quiet bed: lifted under speech
+    music[int(20.0 * RATE): int(26.1 * RATE)] *= np.float32(10 ** (12.0 / 20))     # the featured cue and the gap: loud
+    gm = BD.gap_map(T, [(4.0, 15.0), (26.1, 36.0)], featured=[(20.0, 25.6)], chapters=CH)
+    _, auto, _ = _run(music, gm)
+    g, grid = np.asarray(auto["gain_db"], np.float64), auto["grid_s"]
+    i0, i1 = int(round(24.5 / grid)), int(round(26.1 / grid))
+    step = int(round(0.1 / grid))
+    drop = max(float(g[i] - g[i + step]) for i in range(i0, i1 - step))
+    assert drop <= 1.0, drop                              # no step down at the pre-roll's start (it was about 2 dB)
