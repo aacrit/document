@@ -405,10 +405,25 @@ def test_the_score_leaves_an_archival_voice_through_doors_and_every_a60_lint_hol
     assert fails == []
     g, grid = np.asarray(auto["gain_db"]), auto["grid_s"]
     at = lambda s: float(g[int(round(s / grid))])                                       # noqa: E731
-    assert at(25.0) <= at(19.0) - BD.DOOR_OUT_DEPTH_DB + 0.1 and at(33.5) == at(25.0)  # nothing under the voice
-    assert at(24.0 - 0.1) < at(19.0) - 40.0                                             # all but gone by its first word
-    assert auto["doors"] and auto["doors"][0]["out_from_s"] == pytest.approx(24.0 - 5.0)
+    assert at(25.0) <= at(18.0) - BD.DOOR_OUT_DEPTH_DB + 0.1 and at(33.5) == at(25.0)  # nothing under the voice
+    assert at(24.0 - 0.1) < at(18.0) - 35.0                                             # all but gone by its first word
+    assert auto["doors"] and auto["doors"][0]["out_from_s"] == pytest.approx(24.0 - 6.0)
     # the tail is the fall itself: 1.5 s or more (silence-tail passed above), and no fall steeper than A37's 2 dB/100 ms
     assert SC.duck_slopes(10 ** (g / 20))["attack_db_per_100ms"] <= SC.DUCK_ATTACK_MAX_DB + 1e-6
     # it comes back after the voice, on the rise, to the gap bed
     assert at(34.0 + BD.RISE_S + 0.5) > at(34.0 + 0.2) + 30.0
+
+
+def test_music_still_sounding_into_a_declared_silence_gets_a_door_and_its_tail():
+    """A60 6 (The Next Village, 2026-12-09): a bed performed up to a declared silence would end by a cut; the
+    automation opens the same door out into it, so the tail is 1.5 s or more, and leaves an already-ended score alone."""
+    T = 40.0
+    music = _at(_noise(T), -30.0)
+    sil = [{"start_s": 20.0, "end_s": 26.0, "why": "the held breath"}]
+    gm = BD.gap_map(T, [(4.0, 12.0), (30.0, 36.0)], silences=sil, chapters=CH)
+    checks, auto, played = _run(music, gm, silences=sil)
+    assert _get(checks, "silence-tail")["ok"] and _get(checks, "room-tone")["ok"]
+    assert [d["archival"] for d in auto["doors"]] == [False]
+    quiet = music.copy()
+    quiet[int(17.0 * RATE):] = 0.0                       # the score's own ending, before the silence: no door
+    assert BD.automate(BD.grids(quiet)["kp"], gm)["doors"] == []
