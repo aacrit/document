@@ -405,9 +405,12 @@ def test_the_score_leaves_an_archival_voice_through_doors_and_every_a60_lint_hol
     assert fails == []
     g, grid = np.asarray(auto["gain_db"]), auto["grid_s"]
     at = lambda s: float(g[int(round(s / grid))])                                       # noqa: E731
-    assert at(25.0) <= at(18.0) - BD.DOOR_OUT_DEPTH_DB + 0.1 and at(33.5) == at(25.0)  # nothing under the voice
-    assert at(24.0 - 0.1) < at(18.0) - 35.0                                             # all but gone by its first word
-    assert auto["doors"] and auto["doors"][0]["out_from_s"] == pytest.approx(24.0 - 6.0)
+    d = auto["doors"][0]
+    assert at(25.0) <= at(d['out_from_s']) - BD.DOOR_OUT_DEPTH_DB + 0.1 and at(33.5) == at(25.0)  # nothing under the voice
+    assert at(24.0 - 0.1) < at(d['out_from_s']) - 35.0                                             # all but gone by its first word
+    d = auto["doors"][0]
+    assert BD.DOOR_RATE_MIN <= d["rate_db_per_s"] <= BD.DOOR_RATE_MAX
+    assert d["out_from_s"] == pytest.approx(24.0 - d["depth_db"] / d["rate_db_per_s"], abs=0.01)
     # the tail is the fall itself: 1.5 s or more (silence-tail passed above), and no fall steeper than A37's 2 dB/100 ms
     assert SC.duck_slopes(10 ** (g / 20))["attack_db_per_100ms"] <= SC.DUCK_ATTACK_MAX_DB + 1e-6
     # it comes back after the voice, on the rise, to the gap bed
@@ -427,3 +430,18 @@ def test_music_still_sounding_into_a_declared_silence_gets_a_door_and_its_tail()
     quiet = music.copy()
     quiet[int(17.0 * RATE):] = 0.0                       # the score's own ending, before the silence: no door
     assert BD.automate(BD.grids(quiet)["kp"], gm)["doors"] == []
+
+
+@pytest.mark.parametrize("bed_lufs", [-34.0, -38.0, -42.0, -46.0])
+def test_the_door_gives_a_tail_of_1_5_s_from_any_bed_level(bed_lufs):
+    """The Next Village (2026-12-09): fixed rates gave tails of 0.8 to 1.4 s at some bed levels; the door's rate
+    follows the music's level, so silence-tail holds across A60's range, and the gap before keeps its plateau."""
+    T = 40.0
+    music = _at(_noise(T), bed_lufs)
+    play = {"parts": [{"id": "ch-1", "lines": [{"id": "A1", "kind": "testimony", "archival_audio": True,
+                                                  "clip": "FV-1", "start_s": 26.0, "in_s": 0.0, "out_s": 6.0}]}]}
+    sil = BD.archival_silences(play)
+    gm = BD.gap_map(T, [(4.0, 12.0), (26.0, 32.0)], silences=sil, chapters=CH)
+    checks, auto, _ = _run(music, gm, silences=sil)
+    assert _get(checks, "silence-tail")["ok"], _get(checks, "silence-tail")["evidence"]
+    assert _get(checks, "room-tone")["ok"]
