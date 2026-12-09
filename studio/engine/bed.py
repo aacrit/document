@@ -287,7 +287,7 @@ def cue_sheet(gmap: list[dict]) -> list[dict]:
 def _fall_len(delta_db: float, base: float) -> float:
     """A fall of ``delta_db`` on the sine in-out in dB steepest at pi/2 * delta / length: at least ``base``, and long
     enough to stay under SLOPE_MAX_DB per 100 ms."""
-    return max(base, abs(delta_db) * math.pi / (20.0 * SLOPE_MAX_DB) * 1.05)
+    return max(base, abs(delta_db) * math.pi / (20.0 * SLOPE_MAX_DB) * 1.15)   # clear of the grid's rounding
 
 
 def automate(kp_raw: np.ndarray, gmap: list[dict], *, grid_s: float = SC.DUCK_GRID_S) -> dict:
@@ -417,7 +417,7 @@ def automate(kp_raw: np.ndarray, gmap: list[dict], *, grid_s: float = SC.DUCK_GR
         depth = float(max(DOOR_OUT_DEPTH_DB, B + 80.0))    # to -80 dBFS or under: room tone only inside
         fs = depth / rate
         doors.append({"start_s": a, "end_s": b, "out_from_s": round(max(0.0, a - fs), 3),
-                      "in_to_s": round(b + RISE_S, 3) if s.get("door") else b, "archival": bool(s.get("door")),
+                      "in_to_s": round(b + RISE_S, 3), "archival": bool(s.get("door")),
                       "level_dbfs": round(B, 1), "rate_db_per_s": round(rate, 2), "depth_db": round(depth, 1)})
         k0 = min(n - 1, max(0, int(round((a - fs) / grid_s))))
         g0 = float(g[k0])
@@ -425,8 +425,8 @@ def automate(kp_raw: np.ndarray, gmap: list[dict], *, grid_s: float = SC.DUCK_GR
         g[sel] = np.minimum(g[sel], g0 - rate * (t[sel] - (a - fs)))    # straight in dB
         low = g0 - depth                                # nothing of the music is heard
         g[(t >= a - 1e-9) & (t < b - 1e-9)] = low
-        if not s.get("door"):
-            continue                                   # a declared silence's music returns by its composition
+        # after any door the gain comes back on the rise (the music may return by its own composition; the gain
+        # must not jump 40 dB in one step: The Next Village's duck-slope release at 68.1 s, 2026-12-09)
         k1 = min(n - 1, int(round((b + RISE_S) / grid_s)))
         g1 = float(g[k1])
         sel = (t >= b - 1e-9) & (t < b + RISE_S - 1e-9)

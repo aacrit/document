@@ -487,3 +487,31 @@ def test_a_short_gap_is_automated_on_its_plateau_the_span_gap_lift_judges():
     checks, auto, _ = _run(music, gm)
     gl = [c for c in _all(checks, "gap-lift") if c["evidence"]["start_s"] == 14.4]
     assert gl and gl[0]["ok"], gl
+
+
+def test_any_door_comes_back_on_the_rise_so_the_gain_never_jumps():
+    """The Next Village (2026-12-09): a door into a declared silence left the gain 42 dB down to its end, then jumped
+    back (duck-slope release 48 dB in 100 ms at 68.1 s)."""
+    T = 40.0
+    music = _at(_noise(T), -30.0)
+    sil = [{"start_s": 20.0, "end_s": 26.0, "why": "the held breath"}]
+    gm = BD.gap_map(T, [(4.0, 12.0), (30.0, 36.0)], silences=sil, chapters=CH)
+    _, auto, _ = _run(music, gm, silences=sil)
+    g = np.asarray(auto["gain_db"], np.float64)
+    assert np.max(np.abs(np.diff(g))) * (0.1 / auto["grid_s"]) < 30.0     # no step: the rise eases over RISE_S
+
+
+def test_a_phone_check_waiver_passes_only_the_residue_it_names():
+    rng = np.random.default_rng(5)
+    voice = (rng.standard_normal(200 * RATE) * 0.05).astype(np.float32)
+    music = np.zeros_like(voice)
+    music[30 * RATE: 31 * RATE] = voice[30 * RATE: 31 * RATE] * 0.33     # one second about 9.6 dB under the voice
+    spans = [(0.0, 200.0)]
+    base = SC.phone_check(voice, music, spans)
+    under = base["checks"][0]["evidence"]["under_windows"]
+    assert under and not base["checks"][0]["ok"]
+    w = {"windows": under, "by": "CoS, founder-delegated", "ruling": "2026-12-08 20:13"}
+    assert SC.phone_check(voice, music, spans, waiver=w)["checks"][0]["ok"]
+    wrong = dict(w, windows=[{"at_s": 70.0, "margin_db": 10.0}])
+    ev = SC.phone_check(voice, music, spans, waiver=wrong)["checks"][0]
+    assert not ev["ok"] and ev["evidence"]["waiver"]["unmatched"]

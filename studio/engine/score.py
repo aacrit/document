@@ -1614,13 +1614,23 @@ def repetition_checks(cues: list[dict]) -> list[dict]:
     return out
 
 
-def phone_check(voice: np.ndarray, background: np.ndarray, spans) -> dict:
+PHONE_WAIVER_FLOOR_DB = 8.0          # a waived window is never under this (CoS residue rule, 2026-12-08)
+PHONE_WAIVER_SHARE = 0.02            # ... and at most this share of the speech windows is waived
+PHONE_WAIVER_MATCH_S = 0.25          # a window matches a waived one within this
+
+
+def phone_check(voice: np.ndarray, background: np.ndarray, spans, waiver: dict | None = None) -> dict:
     """phone-check for the dialogue: the mix as a small speaker plays it
     (phone_mag, mono), in the voice band (VOICE_BAND_HZ). Inside each spoken
     line, on PHONE_WINDOW_S windows every PHONE_WINDOW_HOP_S that hold speech
     (within PHONE_SPEECH_DB of the line's mean band level), the voice's band
     level is at least PHONE_VOICE_MARGIN_DB over the score's (``background``:
-    the music as ducked, and the ambience). Returns the margins and the check."""
+    the music as ducked, and the ambience). Returns the margins and the check.
+
+    ``waiver`` (the screenplay's ``phone_check_waiver``: {windows: [{at_s, margin_db}], by, ruling, why}): a residue
+    granted by a ruling. The check passes only when every window under the margin is one of the waived windows
+    (within PHONE_WAIVER_MATCH_S), none is under PHONE_WAIVER_FLOOR_DB and they are at most PHONE_WAIVER_SHARE of
+    the speech windows; a waiver that does not match the residue is a fail, with the difference named."""
     lo, hi = VOICE_BAND_HZ
     win, hop = int(PHONE_WINDOW_S * RATE), int(PHONE_WINDOW_HOP_S * RATE)
     margins, worst, lines = [], [], 0
@@ -1645,16 +1655,29 @@ def phone_check(voice: np.ndarray, background: np.ndarray, spans) -> dict:
         worst += [(round(float(x), 1), round(a + s / RATE, 1)) for x, s in zip(mg, np.array(starts)[speech])]
     worst.sort()
     bad = [w for w in worst if w[0] < PHONE_VOICE_MARGIN_DB - 1e-9]
+    waived, unmatched, stale = False, [], []
+    if waiver and bad:
+        listed = [(float(x["at_s"]), float(x.get("margin_db", 0.0))) for x in waiver.get("windows") or []]
+        unmatched = [w for w in bad if not any(abs(w[1] - t) <= PHONE_WAIVER_MATCH_S + 1e-9 for t, _ in listed)]
+        stale = [t for t, _ in listed if not any(abs(w[1] - t) <= PHONE_WAIVER_MATCH_S + 1e-9 for w in bad)]
+        waived = (not unmatched and bad[0][0] >= PHONE_WAIVER_FLOOR_DB - 1e-9 and waiver.get("by") and waiver.get("ruling")
+                  and len(bad) <= PHONE_WAIVER_SHARE * max(1, len(margins)) + 1e-9)
     ev = {"what": "the dialogue, intelligible on a small speaker", "lines": lines, "windows": len(margins),
           "min_margin_db": worst[0][0] if worst else None,
           "p10_margin_db": round(float(np.percentile(margins, 10)), 1) if margins else None,
           "median_margin_db": round(float(np.median(margins)), 1) if margins else None,
           "min_margin_required_db": PHONE_VOICE_MARGIN_DB, "under": len(bad),
           "worst": [{"margin_db": m, "at_s": t} for m, t in worst[:10]], "band_hz": list(VOICE_BAND_HZ),
+          "under_windows": [{"at_s": t, "margin_db": m} for m, t in sorted(bad, key=lambda w: w[1])],
+          "waiver": None if not waiver else {"by": waiver.get("by"), "ruling": waiver.get("ruling"),
+                                             "listed": len(waiver.get("windows") or []), "waived": bool(waived),
+                                             "unmatched": [{"at_s": t, "margin_db": m} for m, t in unmatched][:30],
+                                             "listed_not_found": stale[:30]},
           "simulation": f"mono, {PHONE_HP_HZ:g} Hz high-pass (24 dB an octave), {PHONE_LP_HZ:g} Hz roll-off (6 dB an octave)",
           "fix": None if not bad else "the score covers the words on a phone: lower or thin what plays under these "
                                       "windows in the voice band (150 Hz to 4 kHz)"}
-    return {"margins": margins, "checks": [{"rule": "phone-check", "ok": not bad, "unit": "voice", "evidence": ev}]}
+    return {"margins": margins, "checks": [{"rule": "phone-check", "ok": not bad or bool(waived), "unit": "voice",
+                                             "evidence": ev}]}
 
 
 # --------------------------------------------------------------------------
@@ -2238,7 +2261,7 @@ def offline(film: Path, *, wav_dir: Path | None = None, voices: bool = True, reg
             cv = BD.carve(lv, bg, spans, n / RATE)
             bg = BD.apply_carve(bg, cv["curve"], cv["shape"], presence=cv["presence"])
             report["a60"]["carve"] = BD.carve_record(cv)
-        phone = phone_check(lv, bg, spans)
+        phone = phone_check(lv, bg, spans, waiver=play.get("phone_check_waiver"))
         del bg, lv
     for c in placed:
         c.pop("y", None)
