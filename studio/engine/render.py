@@ -4892,10 +4892,13 @@ def picture_level(plan: dict, f: int, i: int) -> float:
 
 
 def fade_out_env(n: int, at0: float, t_out: float, fade_s: float) -> np.ndarray:
-    """fade_out_level per sample for n samples starting at film time at0 (the shot's own sound)."""
+    """The shot's own sound through its fade_out_s, per sample for n samples from film time at0: straight in dB from 0
+    to A36's floor (EDGE_FLOOR_DBFS) at the out point, then silent, so the reel never falls by a step (archival-sound-
+    edge: at most EDGE_STEP_MAX_DB in 50 ms; 80 dB over a 1 s fade is 4 dB in 50 ms). The picture keeps its eased fade."""
     t = at0 + np.arange(n, dtype=np.float64) / AUDIO_RATE
-    u = np.clip(1.0 - np.clip(t_out - t, 0.0, None) / fade_s, 0.0, 1.0)
-    return np.where(t_out - t >= fade_s, 1.0, np.clip(1.0 - u * u, 0.0, 1.0)).astype(np.float32)
+    u = np.clip(1.0 - (t_out - t) / fade_s, 0.0, 1.0)
+    env = 10.0 ** (EDGE_FLOOR_DBFS * u / 20.0)
+    return np.where(t >= t_out, 0.0, env).astype(np.float32)
 
 
 def fade_out_level(left_s: float, fade_s: float) -> float:
