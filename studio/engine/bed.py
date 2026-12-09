@@ -366,6 +366,13 @@ def automate(kp_raw: np.ndarray, gmap: list[dict], *, grid_s: float = SC.DUCK_GR
         if R["cls"] in ("speech", "low"):
             a, ln = bt - PREROLL_S, PREROLL_S
             sel = (t >= a - 1e-9) & (t < bt - 1e-9)
+            # the rise starts from the curve where it begins, not from the bed just before the onset: a short gap
+            # after a louder segment (a featured cue, a door) would otherwise step down at the pre-roll's start
+            # (The Next Village, duck-slope attack 2.01 dB/100 ms at 469.0 s, 2026-12-09)
+            ka = min(n - 1, max(0, int(round(a / grid_s))))
+            gl = float(g[ka])
+            if gr < gl:
+                continue                               # from a louder curve this is a fall: pass 2's pre-roll
         else:
             ln = RISE_S if L["cls"] in ("speech", "low") else DOOR_S
             if gr < gl:
