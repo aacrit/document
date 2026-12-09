@@ -96,7 +96,8 @@ ARCHIVAL_WHY = ("an archival voice is heard alone: the score is out under a real
 DOOR_OUT_DB_PER_S = 7.0             # 8: the music falls into an archival silence at this rate (eased in, linear in dB):
                                     # slow enough that the tail (6 dB under the closing level to -60 dBFS) takes 1.5 s
                                     # or more from a bed as loud as -36 dBFS (was 10: The Next Village's tails, 0.8-1.4 s)
-DOOR_OUT_DEPTH_DB = 42.0            # ... this far under its level, done by the voice's first word (6 s); then nothing
+DOOR_OUT_DEPTH_DB = 42.0            # ... at least this far under its level, done by the voice's first word; then nothing
+DOOR_RATE_MIN, DOOR_RATE_MAX = 4.0, 10.0   # the door's rate is set per door from the music's level (bed.automate)
 ARCHIVAL_MERGE_S = DOOR_OUT_DEPTH_DB / DOOR_OUT_DB_PER_S + RISE_S + GAP_MIN_S   # two archival voices closer than
                                     # this are one silence: the music has no time to come back between them
 ARCHIVAL_BEDS = ("silence", "low")  # 8: an archival line's bed (founder 2026-12-08): the score out, or a very low bed
@@ -394,15 +395,26 @@ def automate(kp_raw: np.ndarray, gmap: list[dict], *, grid_s: float = SC.DUCK_GR
             kg = min(n - 1, max(0, int(round((a - 0.3) / grid_s))))
             if not len(pre) or float(lufs(pre.mean())) + float(g[kg]) <= SILENT_DBFS:
                 continue                               # the music has already ended: nothing to open
-        doors.append({"start_s": a, "end_s": b, "out_from_s": round(max(0.0, a - fall_s), 3),
-                      "in_to_s": round(b + RISE_S, 3) if s.get("door") else b, "archival": bool(s.get("door"))})
-        k0 = min(n - 1, max(0, int(round((a - fall_s) / grid_s))))
+        # the rate is set by the music's own level as it plays before the door (B, its loudest second of the 3 s
+        # before the voice, after the automation): silence-tail times the tail from 6 dB under the closing level to
+        # -60 dBFS, so a fall at (B + 57) / 2.2 dB/s, straight in dB, gives it 1.5 s or more from any bed in A60's
+        # range, whether the closing level is the bed itself (a fast fall) or a point on the fall (a slow one)
+        i = _i(a)
+        kg = np.interp(np.arange(max(0, i - 30), i) * HOP_S, t, g) if i > 0 else np.zeros(0)
+        pre = np.asarray(kp_raw[max(0, i - 30): i], np.float64) * 10 ** (kg / 10)
+        sec = np.convolve(pre, np.ones(10) / 10, mode="valid") if len(pre) >= 10 else pre
+        B = float(lufs(sec.max())) if len(sec) and sec.max() > 0 else SILENT_DBFS
+        rate = float(np.clip((B + 57.0) / 2.2, DOOR_RATE_MIN, DOOR_RATE_MAX))
+        depth = float(max(DOOR_OUT_DEPTH_DB, B + 80.0))    # to -80 dBFS or under: room tone only inside
+        fs = depth / rate
+        doors.append({"start_s": a, "end_s": b, "out_from_s": round(max(0.0, a - fs), 3),
+                      "in_to_s": round(b + RISE_S, 3) if s.get("door") else b, "archival": bool(s.get("door")),
+                      "level_dbfs": round(B, 1), "rate_db_per_s": round(rate, 2), "depth_db": round(depth, 1)})
+        k0 = min(n - 1, max(0, int(round((a - fs) / grid_s))))
         g0 = float(g[k0])
-        sel = (t >= a - fall_s - 1e-9) & (t < a - 1e-9)
-        u = (t[sel] - (a - fall_s)) / fall_s
-        ease = np.where(u < 0.2, u * u / 0.4, u - 0.1) / 0.9           # a soft start, then the steady fall
-        g[sel] = np.minimum(g[sel], g0 - DOOR_OUT_DEPTH_DB * ease)
-        low = g0 - DOOR_OUT_DEPTH_DB                    # 42 dB under the bed: nothing of the music is heard
+        sel = (t >= a - fs - 1e-9) & (t < a - 1e-9)
+        g[sel] = np.minimum(g[sel], g0 - rate * (t[sel] - (a - fs)))    # straight in dB
+        low = g0 - depth                                # nothing of the music is heard
         g[(t >= a - 1e-9) & (t < b - 1e-9)] = low
         if not s.get("door"):
             continue                                   # a declared silence's music returns by its composition
@@ -536,7 +548,7 @@ def checks(music: dict, gmap: list[dict], *, auto: dict | None = None, silences=
     for k, s in enumerate(gmap):
         if s["cls"] != "gap" or s["dur_s"] < GAP_MIN_S:
             continue
-        a, b = _plateau(gmap, k)
+        a, b = outside_doors(*_plateau(gmap, k))       # a door's fall or rise is not the gap bed
         if b - a < PLATEAU_MIN_S:
             continue                                   # too short to reach the window: the rise is judged on the curve
         lvl = level(kp, a, b)
