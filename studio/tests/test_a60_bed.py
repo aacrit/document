@@ -43,7 +43,8 @@ CH = [{"id": "ch-1", "start_s": 0.0, "end_s": 40.0}]
 
 
 def _run(music, gmap, **kw):
-    auto = BD.automate(BD.grids(music)["kp"], gmap)
+    g = BD.grids(music)
+    auto = BD.automate(g["kp"], gmap, rms_raw=g["rms_db"])
     played = music * BD.gain_at_rate(auto, len(music))
     return BD.checks(BD.grids(played), gmap, auto=auto, chapters=kw.pop("chapters", CH), **kw), auto, played
 
