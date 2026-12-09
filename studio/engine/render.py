@@ -3966,6 +3966,10 @@ def build_plan(film: Path, *, W: int, H: int, burn_subtitles: bool, journal: Jou
     sound_contract = BD.CONTRACT if any(c.get("kind") == "music" for c in cues) else None
     if sound_contract:
         decl = BD.declaration_problems(play)
+        arch = BD.archival_bed_problems(play)
+        lint("archival-bed", not arch, unit="archival", grammar="A60 (8)", severity="warn" if draft else "block",
+             evidence={"problems": arch[:30], "count": len(arch), "lows": BD.archival_lows(play),
+                       "fix": None if not arch else 'archival_bed: "silence" (a person speaking) or "low" (radio, chatter)'})
         lint("silence-declared", not decl, unit="silences", grammar="A60 (5)", severity="warn" if draft else "block",
              evidence={"problems": decl[:30], "count": len(decl), "declared": len(declared), "auto_8_2": auto_8_2,
                        "auto_archival": auto_archival,
@@ -4011,6 +4015,7 @@ def build_plan(film: Path, *, W: int, H: int, burn_subtitles: bool, journal: Jou
         "lines": lines, "cues": cues, "speakers": speakers, "narrator_voice": narrator_voice(play), "silences": sorted(silences),
         # A60: the bed contract binds every scored film; its declared silences carry their why (8.2's are the engine's)
         "sound_contract": sound_contract, "silences_declared": sorted(declared, key=lambda d: d["start_s"]),
+        "archival_lows": BD.archival_lows(play),
         # 6.2 refined (2026-12-07): each reading line's credit state (computer, converted, archival)
         "read_kinds": VS.read_kinds(play),
         # RH-11: a human narrator's timing manifest (durations, extents, word times, hashes; never audio) and its
@@ -9675,7 +9680,7 @@ def a60_gap_map(plan: dict, spans, *, sources=None) -> list[dict]:
         elif role in SC.FEATURED:
             featured.append((float(c["start_s"]), float(c["end_s"])))
     return BD.gap_map(plan["duration_s"], spans, sources=sources, silences=plan.get("silences_declared") or [],
-                      transitions=doors, featured=featured, chapters=a60_chapters(plan))
+                      transitions=doors, featured=featured, chapters=a60_chapters(plan), lows=plan.get("archival_lows") or [])
 
 
 def a60_lints(journal: Journal, plan: dict, stems: dict, *, draft: bool = False) -> list[str]:

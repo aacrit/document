@@ -25,7 +25,10 @@ automation, before the programme's loudness pass, which is one gain):
    speaks (a line with ``archival_audio`` and its clip), the score is out. ``archival_silences`` declares it, with its
    why, and the automation opens a door out before it (the music falls at DOOR_OUT_DB_PER_S, so the tail is a
    slow fall of 1.5 s or more, done by the voice's first word) and back in after it (the rise, RISE_S, in whatever
-   follows); room tone only between. A line marked ``score_under: true`` keeps its bed (a ruling, with its why).
+   follows); room tone only between. A line's ``archival_bed`` says which (founder 2026-12-08, Real World: "silence
+   under film speakers only"): ``"silence"`` (the default: a person speaking, a film clip, a speech, testimony) or
+   ``"low"`` (operational radio and chatter: a very low bed, -45 LUFS short-term, holds the tension, with the same
+   doors; ``bed-under-archival``); ``archival-bed`` lints that every archival line resolves to one of the two.
 
 The mechanism (Fable's R-S9, "floors met by performance"): ``gap_map`` reads the film's voice, sources, declared
 silences, transitions and featured music into level classes (the music director's cue sheet, ``cue_sheet``);
@@ -93,8 +96,12 @@ DOOR_OUT_DB_PER_S = 10.0            # 8: the music falls into an archival silenc
 DOOR_OUT_DEPTH_DB = 50.0            # ... this far under its level, done by the voice's first word; then nothing
 ARCHIVAL_MERGE_S = DOOR_OUT_DEPTH_DB / DOOR_OUT_DB_PER_S + RISE_S + GAP_MIN_S   # two archival voices closer than
                                     # this are one silence: the music has no time to come back between them
-CLASSES = ("gap", "transition", "featured", "source", "speech", "silence")   # painted in this order: later wins
-RULES = ("bed-under-speech", "gap-lift", "gap-rise", "bed-hold", "transition-door", "transition-consistency",
+ARCHIVAL_BEDS = ("silence", "low")  # 8: an archival line's bed (founder 2026-12-08): the score out, or a very low bed
+ARCHIVAL_LOW_LUFS = -45.0           # 8: "low": the bed under operational radio and chatter, short-term
+ARCHIVAL_LOW_WINDOW_DB = 2.0        # ... within +-2 (bed-under-archival)
+ARCHIVAL_LOW_MERGE_S = PREROLL_S + RISE_S + GAP_MIN_S   # two "low" spans closer than this are one
+CLASSES = ("gap", "transition", "featured", "source", "speech", "low", "silence")   # painted in order: later wins
+RULES = ("bed-under-speech", "bed-under-archival", "gap-lift", "gap-rise", "bed-hold", "transition-door", "transition-consistency",
          "coverage-floor", "declared-silence-only", "silence-tail", "room-tone")
 
 
@@ -187,7 +194,7 @@ def _merge(spans, hold_s: float) -> list[tuple[float, float]]:
 
 
 def gap_map(duration_s: float, speech, *, sources=(), silences=(), transitions=(), featured=(), chapters=(),
-            hold_s: float = GAP_MIN_S) -> list[dict]:
+            hold_s: float = GAP_MIN_S, lows=()) -> list[dict]:
     """The film as level classes, in time order: every speaking span (``speech``: each line's first to last word;
     two closer than ``hold_s`` are one span, the bed holds between them), a source's own sound (``sources``: an
     archival clip's, the series titles'), a declared silence (``silences``: (start, end) or {start_s, end_s, why}),
@@ -216,6 +223,7 @@ def gap_map(duration_s: float, speech, *, sources=(), silences=(), transitions=(
     paint(featured, "featured")
     paint(sources, "source")
     paint(_merge(speech, hold_s), "speech")
+    paint(lows, "low")                                 # A60 8: an archival line whose bed is "low"
     paint(silences, "silence")
     edges = np.flatnonzero(np.diff(lab) | np.diff(door.astype(np.int8))) + 1
     starts = np.concatenate(([0], edges))
@@ -235,14 +243,14 @@ def gap_map(duration_s: float, speech, *, sources=(), silences=(), transitions=(
 
 
 TARGETS = {"speech": BED_SPEECH_LUFS, "gap": BED_GAP_LUFS, "source": BED_SPEECH_LUFS,
-           "transition": TRANSITION_TARGET_LUFS}
+           "transition": TRANSITION_TARGET_LUFS, "low": ARCHIVAL_LOW_LUFS}
 
 
 def cue_sheet(gmap: list[dict]) -> list[dict]:
     """The music director's cue sheet: every segment of the gap map with its level class and the window it is
     performed to (Fable's Plan 3: bed-speech, bed-gap, transition, featured with its why, silence with its why)."""
     names = {"speech": "bed-speech", "gap": "bed-gap", "transition": "transition", "featured": "featured",
-             "source": "under-source", "silence": "silence"}
+             "source": "under-source", "silence": "silence", "low": "bed-archival-low"}
     out = []
     for s in gmap:
         row = {"start_s": s["start_s"], "end_s": s["end_s"], "class": names[s["cls"]], "chapter": s["chapter"]}
@@ -254,6 +262,8 @@ def cue_sheet(gmap: list[dict]) -> list[dict]:
         elif s["cls"] == "transition":
             row["window_lufs"] = list(TRANSITION_RANGE_LUFS)
             row["max_over_gap_db"] = TRANSITION_OVER_GAP_MAX_DB
+        elif s["cls"] == "low":
+            row["window_lufs"] = [ARCHIVAL_LOW_LUFS - ARCHIVAL_LOW_WINDOW_DB, ARCHIVAL_LOW_LUFS + ARCHIVAL_LOW_WINDOW_DB]
         elif s["cls"] == "source":
             row["window_lufs"] = None
             row["note"] = "a source's own sound: the bed holds at the speech level under it"
@@ -290,7 +300,7 @@ def automate(kp_raw: np.ndarray, gmap: list[dict], *, grid_s: float = SC.DUCK_GR
         a, b = s["start_s"], s["end_s"]
         if s["cls"] == "transition":
             raw = peak(kp_raw, a, b)
-        elif s["cls"] in ("speech", "gap", "source"):
+        elif s["cls"] in ("speech", "gap", "source", "low"):
             raw = level(kp_raw, a, b)
         else:
             raw = None
@@ -338,13 +348,13 @@ def automate(kp_raw: np.ndarray, gmap: list[dict], *, grid_s: float = SC.DUCK_GR
         bt = R["start_s"]
         k = min(n - 1, max(0, int(round(bt / grid_s)) - 1))
         gl, gr = float(g[k]), R["gain_db"]
-        if abs(gr - gl) < 1e-6 or (R["cls"] == "speech" and gr < gl):
-            continue                                   # a fall into speech is pass 2's pre-roll
-        if R["cls"] == "speech":
+        if abs(gr - gl) < 1e-6 or (R["cls"] in ("speech", "low") and gr < gl):
+            continue                                   # a fall into speech (or a low bed) is pass 2's pre-roll
+        if R["cls"] in ("speech", "low"):
             a, ln = bt - PREROLL_S, PREROLL_S
             sel = (t >= a - 1e-9) & (t < bt - 1e-9)
         else:
-            ln = RISE_S if L["cls"] == "speech" else DOOR_S
+            ln = RISE_S if L["cls"] in ("speech", "low") else DOOR_S
             if gr < gl:
                 ln = _fall_len(gr - gl, ln)
             a = bt
@@ -353,7 +363,7 @@ def automate(kp_raw: np.ndarray, gmap: list[dict], *, grid_s: float = SC.DUCK_GR
     # pass 2: A37's pre-roll, eased in dB, at the speech level on the onset; the lower curve wins, so a short gap
     # rises and falls without a step
     for R in segs[1:]:
-        if R["cls"] != "speech":
+        if R["cls"] not in ("speech", "low"):
             continue
         bt = R["start_s"]
         k = min(n - 1, max(0, int(round(bt / grid_s)) - 1))
@@ -414,11 +424,11 @@ def gain_at_rate(auto: dict, n: int, rate: int = RATE, chunk: int = 1 << 22) -> 
 def _plateau(gmap: list[dict], k: int) -> tuple[float, float]:
     s = gmap[k]
     a, b = s["start_s"], s["end_s"]
-    if k > 0 and (gmap[k - 1]["cls"] == "speech" or gmap[k - 1].get("door")):
+    if k > 0 and (gmap[k - 1]["cls"] in ("speech", "low") or gmap[k - 1].get("door")):
         a += RISE_S
     elif k > 0:
         a += DOOR_S
-    if k + 1 < len(gmap) and gmap[k + 1]["cls"] == "speech":
+    if k + 1 < len(gmap) and gmap[k + 1]["cls"] in ("speech", "low"):
         b -= PREROLL_S
     elif k + 1 < len(gmap) and gmap[k + 1].get("door"):
         b -= DOOR_OUT_DEPTH_DB / DOOR_OUT_DB_PER_S      # A60 8: the fall out before a voice alone is not the gap bed
@@ -496,6 +506,18 @@ def checks(music: dict, gmap: list[dict], *, auto: dict | None = None, silences=
             "start_s": s["start_s"], "end_s": s["end_s"], "chapter": s["chapter"], "level_lufs": lvl,
             "window_lufs": [lo, hi], "under_dialogue_db": round(DIALOGUE_LUFS - lvl, 2),
             "measure": "median short-term (3 s) loudness of the music's mid as played", "fix": fix_for(s, lvl, lo, hi)}})
+    # 1b. A60 8: the low bed under an archival line marked "low" (operational radio and chatter)
+    for s in gmap:
+        if s["cls"] != "low" or s["dur_s"] < SPEECH_JUDGED_MIN_S:
+            continue
+        lvl = level(kp, s["start_s"], s["end_s"])
+        lo, hi = ARCHIVAL_LOW_LUFS - ARCHIVAL_LOW_WINDOW_DB, ARCHIVAL_LOW_LUFS + ARCHIVAL_LOW_WINDOW_DB
+        ok = lvl is not None and lo - 1e-9 <= lvl <= hi + 1e-9
+        out.append({"rule": "bed-under-archival", "ok": ok, "unit": f"low@{s['start_s']:.1f}", "evidence": {
+            "start_s": s["start_s"], "end_s": s["end_s"], "chapter": s["chapter"], "level_lufs": lvl,
+            "window_lufs": [lo, hi], "measure": "median short-term (3 s) loudness of the music's mid as played",
+            "fix": None if ok else ("a very low bed holds under the radio: score it" if lvl is None else
+                                    fix_for(s, lvl, lo, hi))}})
     # 2. the gap bed, its rise, and the hold under speech
     for k, s in enumerate(gmap):
         if s["cls"] != "gap" or s["dur_s"] < GAP_MIN_S:
@@ -516,14 +538,14 @@ def checks(music: dict, gmap: list[dict], *, auto: dict | None = None, silences=
         g, grid = np.asarray(auto["gain_db"], np.float64), auto["grid_s"]
         bad_rise, bad_hold, judged = [], [], 0
         for k, s in enumerate(gmap):
-            if s["cls"] == "speech":
+            if s["cls"] in ("speech", "low"):
                 ha, hb = outside_doors(s["start_s"], s["end_s"])
                 i0, i1 = int(round(ha / grid)), int(round(hb / grid))
                 if i1 > i0 + 1:
                     spread = float(g[i0:i1].max() - g[i0:i1].min())
                     if spread > HOLD_TOL_DB + 1e-6:
                         bad_hold.append({"start_s": s["start_s"], "end_s": s["end_s"], "spread_db": round(spread, 2)})
-            if s["cls"] == "gap" and k > 0 and gmap[k - 1]["cls"] == "speech":
+            if s["cls"] == "gap" and k > 0 and gmap[k - 1]["cls"] in ("speech", "low"):
                 pa, pb = _plateau(gmap, k)
                 if pb < s["start_s"] + RISE_S + RISE_TOL_S:
                     continue                           # too short for the whole rise before the fall into speech
@@ -592,7 +614,8 @@ def checks(music: dict, gmap: list[dict], *, auto: dict | None = None, silences=
         if s["cls"] == "speech":
             speech_mask[_i(s["start_s"]): _i(s["end_s"])] = True
     voice |= speech_mask
-    excl = _mask(n, silences) | _mask(n, sources) | _mask(n, door_win)
+    excl = (_mask(n, silences) | _mask(n, sources) | _mask(n, door_win)
+            | _mask(n, [(s["start_s"], s["end_s"]) for s in gmap if s["cls"] == "low"]))   # 8: a low bed is declared
     present = st >= PRESENT_LUFS
     for ch in chapters:
         m = np.zeros(n, bool)
@@ -714,41 +737,67 @@ def auto_silences(shots: list[dict], moments, fps: float, *, card_kind=None) -> 
     return out
 
 
-def archival_silences(play: dict, *, declared=()) -> list[dict]:
-    """A60 8 (founder 2026-12-08): an archival voice is heard alone. Every line with ``archival_audio`` and a clip
-    (a real recorded voice, played from its source) gets a declared silence over the span its clip plays
-    (``start_s`` to ``start_s + out_s - in_s``), with ARCHIVAL_WHY and ``door: True`` (the automation's door out
-    before it and back in after it); two closer than ARCHIVAL_MERGE_S are one silence, since the music would have no
-    time to come back between them. A line marked ``score_under: true`` keeps its bed. A span already inside a
-    declared silence (``declared``) is left to it."""
+def archival_bed(ln: dict) -> str | None:
+    """An archival line's bed under A60 8: ``archival_bed`` ("silence" or "low"); "silence" when it is not given (a
+    person speaking: a film clip, a speech, testimony). None for a value outside ARCHIVAL_BEDS (``archival-bed``)."""
+    v = ln.get("archival_bed", "silence")
+    return v if v in ARCHIVAL_BEDS else None
+
+
+def archival_lines(play: dict) -> list[dict]:
+    """Every line that plays a real recorded voice from its source (``archival_audio`` and a clip)."""
+    return [ln for part in play.get("parts", []) or [] for ln in part.get("lines", []) or []
+            if isinstance(ln, dict) and ln.get("archival_audio") and ln.get("clip")]
+
+
+def archival_bed_problems(play: dict) -> list[dict]:
+    """``archival-bed``: every archival line resolves to one of ARCHIVAL_BEDS."""
+    return [{"unit": ln.get("id"), "archival_bed": ln.get("archival_bed"),
+             "problem": f"archival_bed is one of {list(ARCHIVAL_BEDS)} (or absent: silence)"}
+            for ln in archival_lines(play) if archival_bed(ln) is None]
+
+
+def _archival_spans(play: dict, kind: str, merge_s: float) -> list[list]:
     spans = []
-    for part in play.get("parts", []) or []:
-        for ln in part.get("lines", []) or []:
-            if not isinstance(ln, dict) or not ln.get("archival_audio") or not ln.get("clip"):
-                continue
-            if ln.get("score_under") is True or ln.get("start_s") is None:
-                continue
-            if ln.get("in_s") is None or ln.get("out_s") is None:
-                continue
-            a = float(ln["start_s"])
-            b = a + float(ln["out_s"]) - float(ln["in_s"])
-            if b > a:
-                spans.append([a, b, [str(ln.get("id"))]])
+    for ln in archival_lines(play):
+        if archival_bed(ln) != kind or ln.get("start_s") is None or ln.get("in_s") is None or ln.get("out_s") is None:
+            continue
+        a = float(ln["start_s"])
+        b = a + float(ln["out_s"]) - float(ln["in_s"])
+        if b > a:
+            spans.append([a, b, [str(ln.get("id"))]])
     spans.sort(key=lambda x: x[0])
     merged: list[list] = []
     for a, b, ids in spans:
-        if merged and a - merged[-1][1] < ARCHIVAL_MERGE_S:
+        if merged and a - merged[-1][1] < merge_s:
             merged[-1][1] = max(merged[-1][1], b)
             merged[-1][2] += ids
         else:
             merged.append([a, b, list(ids)])
+    return merged
+
+
+def archival_silences(play: dict, *, declared=()) -> list[dict]:
+    """A60 8 (founder 2026-12-08): an archival voice is heard alone. Every archival line whose bed is "silence" (the
+    default) gets a declared silence over the span its clip plays (``start_s`` to ``start_s + out_s - in_s``), with
+    ARCHIVAL_WHY and ``door: True`` (the automation's door out before it and back in after it); two closer than
+    ARCHIVAL_MERGE_S are one silence, since the music would have no time to come back between them. A span already
+    inside a declared silence (``declared``) is left to it."""
     out = []
-    for a, b, ids in merged:
+    for a, b, ids in _archival_spans(play, "silence", ARCHIVAL_MERGE_S):
         if any(float(d["start_s"]) <= a + 1e-6 and float(d["end_s"]) >= b - 1e-6 for d in declared):
             continue
         out.append({"start_s": round(a, 3), "end_s": round(b, 3), "why": ARCHIVAL_WHY, "unit": "+".join(ids),
                     "auto": True, "door": True})
     return out
+
+
+def archival_lows(play: dict) -> list[dict]:
+    """A60 8 (founder 2026-12-08, Real World): every archival line whose bed is "low" (operational radio and chatter)
+    holds a very low bed, ARCHIVAL_LOW_LUFS, painted over its clip's span (two closer than ARCHIVAL_LOW_MERGE_S are
+    one); the automation enters it on the pre-roll and leaves it on the rise, like speech."""
+    return [{"start_s": round(a, 3), "end_s": round(b, 3), "unit": "+".join(ids)}
+            for a, b, ids in _archival_spans(play, "low", ARCHIVAL_LOW_MERGE_S)]
 
 
 # --------------------------------------------------------------------------
