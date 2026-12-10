@@ -1,7 +1,7 @@
 """--layers (loom Phase 2b, reports/briefs/modular-engine/architecture.md section 8 Phase 2):
-flag off, the master is unchanged; flag on, every shot's clean plate (ProRes 422 HQ, with
-handles), one full-length overlay pass (ProRes 4444 with alpha) and layers.json are written
-under <out>/layers. The plates at their record frames, with the timeline's dissolves and dips,
+flag off, the master is unchanged; flag on, every shot's clean plate (H.264 4:2:0 x264 crf 12,
+with handles), one full-length overlay pass (a PNG RGBA sequence) and layers.json are written
+under <out>/layers; with --no-master (the Resolve route) only the layers and stems are. The plates at their record frames, with the timeline's dissolves and dips,
 under the overlay rebuild the master's frames; the dot's probes pass on the overlay alone."""
 
 from __future__ import annotations
@@ -21,16 +21,17 @@ from studio.engine import motion as M
 from studio.engine import render as R
 from conftest import HEIGHT, WORKERS
 
-# PSNR floors, in dB over 8-bit RGB (stated in the PR), measured on the fixture at 360p (2026-11-06).
+# PSNR floors, in dB over 8-bit RGB (stated in the PR), measured on the fixture at 360p (2026-11-06; layers v2
+# 2026-12-10).
 # 1. Rebuild from the decoded layers against compose's own frame (no encode on that side): the layers' own loss.
-#    Measured min 39.5 dB, on the fixture's saturated synthetic stills; the whole of it is the plates' 4:2:2
-#    chroma (the same frames through lossless 4:2:2 score the same to 0.1 dB, through ProRes 4444 67 to 70 dB).
-#    Card, clip and black frames score 46 to 91. Floor 38.
+#    Layers v2 (x264 crf 12 4:2:0 plates, a lossless PNG overlay): measured min 35.6 dB, median 47.2, on the
+#    fixture's saturated synthetic stills, nearly all of it the plates' 4:2:0 chroma, which is the master's own
+#    format (compose's frames score 34.3 against the master). Floor 35. (v1, ProRes 422 HQ: min 39.5, floor 38.)
 # 2. Rebuild against the decoded master. The master is itself lossy (x264 crf 12 4:4:4 segments, then crf 18
 #    4:2:0): compose's own frames score only 34.3 dB against it on the testsrc clip. So the rebuild must score,
 #    frame by frame, within 1 dB of what compose's frame scores against the master (measured: within 0.96 dB
 #    on every frame where compose scores under 45 dB), and never under 33 dB (measured min 34.4).
-PSNR_VS_COMPOSE_DB = 38.0
+PSNR_VS_COMPOSE_DB = 35.0
 PSNR_VS_MASTER_DB = 33.0
 MASTER_MARGIN_DB = 1.0
 MASTER_NOISE_DB = 45.0              # above this both sides sit in the master's own noise: the margin is not judged
@@ -286,9 +287,11 @@ def _fake_render_plate(plan, i, path, spec, sink=None):
 
 
 def _fake_render_overlay(plan, path, sink=None):
-    Path(path).write_bytes(b"fake-overlay")
+    Path(path).mkdir(parents=True, exist_ok=True)
+    (Path(path) / LY.overlay_frame_name(0)).write_bytes(b"fake-overlay")
+    (Path(path) / "index.json").write_text(json.dumps({"frames_sha256": "0" * 64}), encoding="utf-8")
     return {"glyph": {}, "label": {}, "fail_frames": [], "transparent_frames": 0, "bare_not_clear": 0,
-            "frames": plan["frames"], "wall_s": 0.001}
+            "frames": plan["frames"], "wall_s": 0.001, "bytes": 12}
 
 
 def _two_shot_plan():
@@ -386,7 +389,7 @@ def test_a_lower_third_without_its_planned_wash_is_refused_before_any_layer_is_w
 
 
 def test_a_locked_overlay_or_stale_plate_refuses_clearly_before_the_pass(tmp_path):
-    locked = tmp_path / "overlay.mov"
+    locked = tmp_path / LY.overlay_frame_name(0)
     locked.write_bytes(b"x")
 
     def opener(path, mode):
@@ -550,12 +553,22 @@ def test_layers_off_is_unchanged(rendered, layered):
 
 
 def test_layers_manifest_hashes_every_file(layered):
+    """layers.json hashes every file but the overlay's frames, which overlay/index.json hashes one by one
+    (a hard-linked repeat under its original's hash), with the sha256 of that list in layers.json."""
+    import hashlib
     d = Path(layered["out"]) / "layers"
     files = layered["manifest"]["files"]
-    on_disk = {p.relative_to(d).as_posix() for p in d.rglob("*") if p.is_file()} - {"layers.json"}
+    frames = {p.relative_to(d).as_posix() for p in (d / "overlay").glob("*.png")}
+    on_disk = {p.relative_to(d).as_posix() for p in d.rglob("*") if p.is_file()} - {"layers.json"} - frames
     assert set(files) == on_disk
     for rel, h in files.items():
         assert J.sha256_file(d / rel) == h, rel
+    idx = json.loads((d / "overlay" / "index.json").read_text(encoding="utf-8"))
+    assert len(idx["sha256"]) == len(frames) == layered["manifest"]["frames"]
+    for f, h in enumerate(idx["sha256"]):
+        assert J.sha256_file(d / "overlay" / LY.overlay_frame_name(f)) == h, f
+    assert hashlib.sha256("\n".join(idx["sha256"]).encode()).hexdigest() == idx["frames_sha256"] \
+        == layered["manifest"]["overlay"]["frames_sha256"]
 
 
 def test_every_plate_holds_its_frames_with_handles_and_a_sidecar(layered):
@@ -575,7 +588,7 @@ def test_every_plate_holds_its_frames_with_handles_and_a_sidecar(layered):
     assert all(by[s]["head_frames"] == 24 for s in ("S1", "S3", "S5", "S9"))
 
 
-def test_the_layers_are_prores_at_the_master_rate(layered):
+def test_the_plates_are_x264_and_the_overlay_a_png_sequence_at_the_master_rate(layered):
     d = Path(layered["out"]) / "layers"
     m = layered["manifest"]
 
@@ -587,13 +600,12 @@ def test_the_layers_are_prores_at_the_master_rate(layered):
         return json.loads(r.stdout)["streams"][0]
 
     plate = stream(d / m["plates"][0]["file"])
-    assert (plate["codec_name"], plate["pix_fmt"], plate["r_frame_rate"]) == ("prores", "yuv422p10le", "24/1")
-    assert "HQ" in plate["profile"]
-    ov = stream(d / "overlay.mov")
-    assert (ov["codec_name"], ov["r_frame_rate"]) == ("prores", "24/1")
-    assert ov["pix_fmt"] in ("yuva444p10le", "yuva444p12le")             # 4444 decodes at its native 12 bits
-    assert "4444" in ov["profile"]
-    assert R.count_frames(d / "overlay.mov") == m["frames"] == layered["frames"]
+    assert (plate["codec_name"], plate["pix_fmt"], plate["r_frame_rate"]) == ("h264", "yuv420p", "24/1")
+    assert plate["profile"] == "High"
+    assert m["version"] == LY.LAYERS_VERSION == 2 and m["overlay"]["pattern"] == "overlay/%06d.png"
+    assert LY.overlay_frames_on_disk(d / "overlay") == m["frames"] == layered["frames"]
+    with Image.open(d / "overlay" / LY.overlay_frame_name(0)) as im:
+        assert (im.format, im.mode, im.size) == ("PNG", "RGBA", (m["width"], m["height"]))
 
 
 def _sample(m):
@@ -672,7 +684,7 @@ def rebuilt(layered, safe_plan):
     glyph, label, bad = {}, {}, []
     overlay_kept: dict[int, np.ndarray] = {}
     si, frames_seen = 0, 0
-    gen = LY.read_frames(d / "overlay.mov", W, H, alpha=True)
+    gen = LY.read_overlay(d / "overlay")
     try:
         for f, arr in enumerate(gen):
             frames_seen += 1
@@ -744,7 +756,7 @@ def test_plates_under_the_overlay_reproduce_the_master(layered, rebuilt, safe_pl
 
 
 def test_the_dots_probes_pass_on_the_decoded_overlay_alone(rebuilt):
-    """Every frame of overlay.mov, decoded and laid over black (streamed once, not held in memory):
+    """Every frame of the overlay, decoded and laid over black (streamed once, not held in memory):
     the glyph's shape and hue pass the mark-coverage check with nothing under them, and the label
     is up exactly when mark_state says, as the fixture streams the file."""
     m = rebuilt["manifest"]
@@ -760,7 +772,7 @@ def test_layers_are_journaled(layered):
     lint = [e for e in evs if e["kind"] == "lint" and e.get("rule") == "layers-overlay-mark"]
     assert lint and lint[0]["status"] == "pass"
     roles = {e.get("role") for e in evs if e["kind"] == "artifact"}
-    assert {"layers/overlay.mov", "layers/layers.json"} <= roles
+    assert {"layers/overlay", "layers/layers.json"} <= roles
     assert any(e["kind"] == "human" and e.get("override") == "--layers" for e in evs)
 
 
@@ -768,3 +780,144 @@ def test_layers_refuse_a_span_or_a_check_render(film_safe, tmp_path):
     for kw in ({"shots": "S3..S4"}, {"until_s": 10.0}, {"audio_only": True}):
         with pytest.raises(R.Refused, match="--layers with --shots, --until or --audio-only"):
             R.render(film_safe, tmp_path / "o", height=HEIGHT, workers=1, min_free_gb=1, write_layers=True, **kw)
+
+
+# --------------------------------------------------------------------------
+# The overlay as a PNG sequence: repeats are hard links, LINK_MAX caps them
+# --------------------------------------------------------------------------
+
+
+def _overlay_stubbed(monkeypatch, canvases):
+    """render_overlay with its drawing and probes stubbed: frame f's canvas is canvases[f]."""
+    class _Pics:
+        def __init__(self, plan):
+            pass
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(R, "Pictures", _Pics)
+    monkeypatch.setattr(LY, "overlay_canvas", lambda plan, pics, f, i, probe=None: canvases[f])
+    monkeypatch.setattr(LY, "probe_overlay_frame", lambda plan, arr, f, i, bare: {"glyph": "ok", "label": "off"})
+
+
+def _canvas(v):
+    return Image.new("RGBA", (64, 36), (v, 0, 0, 255 if v else 0))
+
+
+def test_an_overlay_frame_like_the_one_before_is_a_hard_link(tmp_path, monkeypatch):
+    plan = _plan([_shot("A", "card", 0, 6)])
+    canvases = [_canvas(0), _canvas(0), _canvas(0), _canvas(9), _canvas(9), _canvas(0)]
+    _overlay_stubbed(monkeypatch, canvases)
+    stats = LY.render_overlay(plan, tmp_path / "overlay")
+    d = tmp_path / "overlay"
+    assert (stats["written"], stats["linked"]) == (3, 3)
+    assert not (tmp_path / "overlay.part").exists()
+    ino = [os.stat(d / LY.overlay_frame_name(f)).st_ino for f in range(6)]
+    assert ino[0] == ino[1] == ino[2] != ino[3] == ino[4] != ino[5]
+    got = list(LY.read_overlay(d))
+    assert len(got) == 6 and all(np.array_equal(g, np.asarray(c)) for g, c in zip(got, canvases))   # lossless
+    idx = json.loads((d / "index.json").read_text(encoding="utf-8"))
+    assert idx["sha256"][0] == idx["sha256"][2] != idx["sha256"][3] and len(idx["sha256"]) == 6
+
+
+def test_a_long_repeat_starts_a_fresh_copy_at_link_max_and_when_a_link_fails(tmp_path, monkeypatch):
+    plan = _plan([_shot("A", "card", 0, 7)])
+    _overlay_stubbed(monkeypatch, [_canvas(5)] * 7)
+    monkeypatch.setattr(LY, "LINK_MAX", 2)
+    stats = LY.render_overlay(plan, tmp_path / "a")
+    assert (stats["written"], stats["linked"]) == (3, 4)          # 1 + 2 links, 1 + 2 links, 1
+    calls = []
+
+    def refuse(src, dst):
+        calls.append(dst)
+        raise OSError(1142, "too many links")
+
+    stats = LY.render_overlay(plan, tmp_path / "b", link=refuse)
+    assert (stats["written"], stats["linked"]) == (7, 0) and len(calls) == 6
+    assert LY.overlay_frames_on_disk(tmp_path / "b") == 7
+
+
+def test_a_stopped_overlay_pass_leaves_no_frames_behind(tmp_path, monkeypatch):
+    plan = _plan([_shot("A", "card", 0, 3)])
+
+    def boom(plan, pics, f, i, probe=None):
+        if f == 2:
+            raise RuntimeError("stopped")
+        return _canvas(1)
+
+    _overlay_stubbed(monkeypatch, [])
+    monkeypatch.setattr(LY, "overlay_canvas", boom)
+    with pytest.raises(RuntimeError):
+        LY.render_overlay(plan, tmp_path / "overlay")
+    assert not (tmp_path / "overlay").exists() and not (tmp_path / "overlay.part").exists()
+
+
+def test_the_plate_encoder_is_x264_crf_12_with_a_one_second_gop():
+    plan = dict(_plan([_shot("A", "card", 0, 48)]), fps=30000 / 1001, fps_rate="30000/1001")
+    cmd = LY.plate_encoder_cmd(plan, Path("x.mov"))
+    at = {k: cmd[cmd.index(k) + 1] for k in ("-c:v", "-crf", "-g", "-keyint_min", "-preset", "-threads", "-profile:v")}
+    assert at == {"-c:v": "libx264", "-crf": "12", "-g": "30", "-keyint_min": "30", "-preset": "veryfast",
+                  "-threads": "1", "-profile:v": "high"}
+    assert "format=yuv420p" in cmd[cmd.index("-vf") + 1]
+
+
+def test_write_layers_with_no_master_records_none(tmp_path, monkeypatch):
+    plan = _two_shot_plan()
+    monkeypatch.setattr(LY, "render_plate", _fake_render_plate)
+    monkeypatch.setattr(LY, "render_overlay", _fake_render_overlay)
+    journal = J.Journal(film="layers-no-master", out_dir=tmp_path)
+    path = LY.write_layers(plan, tmp_path, None, journal, asset_hash={}, env_key=None, workers=1, min_free_gb=0)
+    m = json.loads(Path(path).read_text(encoding="utf-8"))
+    assert m["master"] is None and m["overlay"]["file"] == "overlay" and m["overlay"]["frames_sha256"] == "0" * 64
+    assert not (tmp_path / "master.mp4").exists()
+
+
+def test_no_master_needs_layers_or_stems_and_the_whole_fitted_film(film_safe, tmp_path):
+    with pytest.raises(R.Refused, match="--no-master needs --layers and/or --stems"):
+        R.render(film_safe, tmp_path / "o", height=HEIGHT, workers=1, min_free_gb=1, no_master=True)
+    for kw in ({"shots": "S3..S4"}, {"until_s": 10.0}, {"mono": True}, {"fit_voices_opt": True}):
+        with pytest.raises(R.Refused, match="--no-master with --shots, --until, --remix, --mono or --fit-voices"):
+            R.render(film_safe, tmp_path / "o", height=HEIGHT, workers=1, min_free_gb=1, no_master=True,
+                     write_stems=True, **kw)
+
+
+def test_no_master_writes_the_layers_and_stems_and_no_master(film_safe, tmp_path_factory, layered):
+    """The Resolve route: the same layers as a full render's (plates byte for byte, the overlay frame for frame),
+    the stems, and no segments, no master and no sources.json; its lints bind as a final's."""
+    out = tmp_path_factory.mktemp("no-master-out")
+    s = R.render(film_safe, out, height=HEIGHT, workers=WORKERS, min_free_gb=1, write_layers=True, write_stems=True,
+                 no_master=True)
+    assert s["no_master"] and not s["draft"] and s["frames"] == 0
+    assert not (out / "master.mp4").exists() and not (out / "sources.json").exists()
+    assert not list(out.rglob("*.mp4"))                                # no segment either
+    m = json.loads((out / "layers" / "layers.json").read_text(encoding="utf-8"))
+    full = layered["manifest"]
+    assert m["master"] is None and m["frames"] == full["frames"]
+    assert m["overlay"]["frames_sha256"] == full["overlay"]["frames_sha256"]
+    assert [p["sha256"] for p in m["plates"]] == [p["sha256"] for p in full["plates"]]
+    # the stems are the Resolve layout: read back from disk (24-bit), every file placed at its start sample sums to
+    # work/mix.wav times the programme gain, and every file starts on a frame that falls on a whole sample
+    import soundfile as sf
+    sj = json.loads((out / "stems" / "stems.json").read_text(encoding="utf-8"))
+    assert sj["layout"] == "resolve" and sj["sum_check"]["max_abs_error"] <= 2e-5
+    mix, sr = sf.read(str(out / "work" / "mix.wav"), dtype="float64", always_2d=True)
+    total = np.zeros_like(mix)
+    recs = sj["beds"] + sj["regions"] + sj["lines"]
+    for rec in recs:
+        x, _ = sf.read(str(out / "stems" / rec["file"]), dtype="float64", always_2d=True)
+        a = rec["start_sample"]
+        assert a % sj["grid_samples"] == 0, rec
+        total[a:a + len(x)] += x[: len(mix) - a]
+        assert J.sha256_file(out / "stems" / rec["file"]) == sj["files"][rec["file"]]
+    assert sj["programme"]["limiter"] is None
+    g = 10 ** (sj["programme"]["post_gain_db"] / 20)
+    assert np.max(np.abs(total - mix * g)) < len(recs) * 2.0 ** -22
+    assert {ln["kind"] for ln in sj["lines"]} >= {"narration"} and all("speaker" in ln for ln in sj["lines"])
+    lint = [e for e in J.read(s["journal"]) if e["kind"] == "lint" and e.get("rule") == "resolve-stems-sum"]
+    assert lint and lint[0]["status"] == "pass"
+    evs = J.read(s["journal"])
+    start = next(e for e in evs if e.get("lens") == "run.start")
+    assert start["settings"]["no_master"] is True and start["settings"]["draft"] is False
+    assert any(e["kind"] == "decision" and "--no-master" in e.get("what", e.get("title", "")) for e in evs) or \
+        any(e["kind"] == "decision" and "--no-master" in json.dumps(e) for e in evs)
