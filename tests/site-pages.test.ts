@@ -84,7 +84,7 @@ describe("the public pages", () => {
     const html = read("web/index.html");
     // The theatre is the film page's own player (its marks legend names AI-GENERATED as a class): the claims are judged outside it.
     const home = visible(html.replace(/<dialog class="theatre"[\s\S]*?<\/dialog>/, " "));
-    expect(home).toContain("This film shows no bodies or killing.");
+    expect(home).toContain("This film shows people with smallpox in photographs and medical films of the time.");
     // A dip's black hold carries no mark (A11) and the label fades to a glyph (A16): every shot carries one, not every second.
     expect(home).toContain("Every shot carries a mark that says what it is.");
     expect(home).not.toMatch(/Every second/);
@@ -94,7 +94,7 @@ describe("the public pages", () => {
     expect(home).not.toMatch(/read by a computer|AI-generated|no recording is imitated/i);
     expect(read("web/src/home.ts")).toMatch(/byId\("home-voice"\)\.textContent = voiceSentence\(data\.readings, data\.narrator\)/);
     expect(read("web/src/home.ts")).toMatch(/byId\("home-ai"\)\.textContent = aiSentence\(data\.shots\)/);
-    expect(read("web/index.html")).toContain('href="/f/partition-of-india/"');
+    expect(read("web/index.html")).toContain('href="/f/smallpox-eradication/"');
     expect(home).toMatch(/\bWatch\b/);
     // The Trailer button exists but is hidden until sources.json declares a trailer; its note is never typed.
     expect(html).toMatch(/<button[^>]*id="trailer-open"[^>]*\bhidden\b[^>]*>Trailer<\/button>/);

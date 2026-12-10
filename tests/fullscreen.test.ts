@@ -188,13 +188,13 @@ describe("the player wires the one tap", () => {
     // A modified click still opens the film page in a new tab.
     expect(handler).toMatch(/event\.metaKey \|\| event\.ctrlKey/);
     const html = read("web/index.html");
-    expect(html).toMatch(/<a class="btn" href="\/f\/partition-of-india\/" id="watch">/);
+    expect(html).toMatch(/<a class="btn" href="\/f\/smallpox-eradication\/" id="watch">/);
     for (const page of ["web/index.html", "web/f/partition-of-india/index.html"]) expect(read(page)).not.toMatch(/\bautoplay\b/);
   });
 
   it("the theatre is the film page's own player markup, loading nothing until the tap", () => {
     const section = (html: string) => (/<section class="screen" id="screen"[\s\S]*?<\/section>/.exec(html)?.[0] ?? "").replace(/\s+/g, " ");
-    const film = section(read("web/f/partition-of-india/index.html"));
+    const film = section(read("web/f/smallpox-eradication/index.html"));
     const theatre = section(read("web/index.html"));
     expect(film.length).toBeGreaterThan(1000);
     expect(theatre).toBe(film.replace('preload="metadata"', 'preload="none"'));
