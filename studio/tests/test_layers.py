@@ -921,3 +921,26 @@ def test_no_master_writes_the_layers_and_stems_and_no_master(film_safe, tmp_path
     assert start["settings"]["no_master"] is True and start["settings"]["draft"] is False
     assert any(e["kind"] == "decision" and "--no-master" in e.get("what", e.get("title", "")) for e in evs) or \
         any(e["kind"] == "decision" and "--no-master" in json.dumps(e) for e in evs)
+
+
+def test_the_overlay_key_follows_what_the_overlay_draws_and_never_the_sound():
+    plan = _plan([_shot("A", "card", 0, 48)], lines=[{"id": "N1"}], cues=[{"id": "c1"}])
+    k = LY.overlay_key(plan)
+    assert LY.overlay_key(dict(plan, lines=[{"id": "N2"}], cues=[])) == k             # a sound change keeps it
+    lt = [{"start": 0.0, "end": 1.0, "lines": ["A"], "kind": "speaker", "flag": None}]
+    assert LY.overlay_key(dict(plan, lower_thirds=lt)) != k
+    shots = [dict(plan["shots"][0], _cam=np.zeros(3))]
+    shots2 = [dict(plan["shots"][0], _cam=np.ones(3))]
+    assert LY.overlay_key(dict(plan, shots=shots)) != LY.overlay_key(dict(plan, shots=shots2))   # arrays by bytes
+
+
+def test_an_overlay_drawn_for_this_plan_is_reused(tmp_path, monkeypatch):
+    plan = _plan([_shot("A", "card", 0, 4)])
+    _overlay_stubbed(monkeypatch, [_canvas(0), _canvas(3), _canvas(3), _canvas(0)])
+    stats = LY.render_overlay(plan, tmp_path / "overlay")
+    got = LY.cached_overlay(plan, tmp_path / "overlay")
+    assert got["cached"] and got["frames"] == 4 and got["glyph"] == stats["glyph"]
+    lt = [{"start": 0.0, "end": 0.1, "lines": ["A"], "kind": "speaker", "flag": None}]
+    assert LY.cached_overlay(dict(plan, lower_thirds=lt), tmp_path / "overlay") is None
+    (tmp_path / "overlay" / LY.overlay_frame_name(3)).unlink()
+    assert LY.cached_overlay(plan, tmp_path / "overlay") is None                       # a frame missing: drawn again

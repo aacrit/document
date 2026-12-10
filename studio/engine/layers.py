@@ -243,7 +243,8 @@ def remaining_layers_bytes(plan: dict, plates_dir: Path, specs: list[dict], asse
     rendering starts. Returns the estimate and the write plan (``plate_write_plan``)."""
     wp = plate_write_plan(plan, plates_dir, specs, asset_hash, env_key)
     todo_specs = [specs[i] for i in wp["todo"]]
-    need = (_plates_bytes(plan, todo_specs) + _overlay_bytes(plan) + 256 * 1024 * (1 + len(todo_specs))
+    ov = 0 if cached_overlay(plan, Path(plates_dir).parent / OVERLAY_DIR) else _overlay_bytes(plan)
+    need = (_plates_bytes(plan, todo_specs) + ov + 256 * 1024 * (1 + len(todo_specs))
             - wp["stale_bytes"])
     return max(0, int(need)), wp
 
@@ -577,6 +578,47 @@ def probe_overlay_frame(plan: dict, rgba: np.ndarray, f: int, i: int, bare_rgba)
     return {"glyph": glyph, "label": label, "ink": ink}
 
 
+OVERLAY_PLAN_KEYS = ("W", "H", "fps", "fps_rate", "frames", "shots", "lower_thirds", "overlays", "subtitles", "marks",
+                     "wm_start", "card_spans")
+
+
+def _key_default(o):
+    if isinstance(o, np.ndarray):
+        return {"ndarray": hashlib.sha256(np.ascontiguousarray(o).tobytes()).hexdigest(), "shape": list(o.shape),
+                "dtype": str(o.dtype)}
+    if isinstance(o, (np.integer, np.floating, np.bool_)):
+        return o.item()
+    if isinstance(o, Path):
+        return o.as_posix()
+    return repr(o)
+
+
+def overlay_key(plan: dict) -> str:
+    """What the overlay pass draws from: every plan field draw_overlays and its helpers read (OVERLAY_PLAN_KEYS:
+    the shots whole, the lower thirds, overlays, subtitles, marks, the watermark and the card spans; never the
+    lines or the cues), arrays by their bytes, and the code that draws (this module, the engine's hash, overlays.py).
+    A pass whose overlay/index.json carries this key is reused, not drawn again: a sound-only re-run of the Resolve
+    route keeps its overlay."""
+    rec = {k: plan.get(k) for k in OVERLAY_PLAN_KEYS}
+    rec["code"] = [_CODE_HASH, R.ENGINE_HASH,
+                   hashlib.sha256((Path(__file__).parent / "overlays.py").read_bytes()).hexdigest()[:12]]
+    return hashlib.sha256(json.dumps(rec, sort_keys=True, default=_key_default).encode()).hexdigest()
+
+
+def cached_overlay(plan: dict, path: Path) -> dict | None:
+    """The stats of an overlay already at ``path`` drawn for this plan (its index's key is overlay_key(plan) and
+    every frame is there), else None."""
+    try:
+        idx = json.loads((Path(path) / "index.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if idx.get("plan_key") != overlay_key(plan) or idx.get("frames") != plan["frames"] or not idx.get("stats"):
+        return None
+    if overlay_frames_on_disk(path) != plan["frames"]:
+        return None
+    return dict(idx["stats"], cached=True)
+
+
 def render_overlay(plan: dict, path: Path, sink=None, *, link=os.link) -> dict:
     """The full-length overlay pass into the folder ``path``: a PNG RGBA sequence (``overlay_frame_name``),
     the dot's probes run on every frame's canvas as it is written. A frame identical to the one before it is
@@ -635,7 +677,9 @@ def render_overlay(plan: dict, path: Path, sink=None, *, link=os.link) -> dict:
         if len(shas) != plan["frames"]:
             raise R.EncodeError(f"overlay holds {len(shas)} frames, expected {plan['frames']}")
         index = {"frames": plan["frames"], "pattern": OVERLAY_CODEC["pattern"], "start_number": 0,
-                 "sha256": shas, "frames_sha256": hashlib.sha256("\n".join(shas).encode()).hexdigest()}
+                 "sha256": shas, "frames_sha256": hashlib.sha256("\n".join(shas).encode()).hexdigest(),
+                 "plan_key": overlay_key(plan),
+                 "stats": dict({k: v for k, v in stats.items() if k != "wall_s"}, frames=plan["frames"])}
         (part / "index.json").write_text(json.dumps(index, separators=(",", ":")), encoding="utf-8")
         if path.exists():
             shutil.rmtree(path)
@@ -842,8 +886,14 @@ def write_layers(plan: dict, run_dir: Path, master: Path | None, journal: Journa
                 except BaseException:
                     ex.shutdown(wait=True, cancel_futures=True)
                     raise
-    stats = render_overlay(plan, overlay_path,
-                           sink=lambda msg: journal.event("timing", "assembly", "overlay", lens="frame", **msg))
+    stats = cached_overlay(plan, overlay_path)
+    if stats is not None:
+        journal.decision("assembly", "--layers: the overlay is reused (drawn for this plan already)",
+                         "its overlay/index.json carries this plan's overlay_key", unit="layers",
+                         evidence={"plan_key": overlay_key(plan)})
+    else:
+        stats = render_overlay(plan, overlay_path,
+                               sink=lambda msg: journal.event("timing", "assembly", "overlay", lens="frame", **msg))
     glyph_bad = sum(stats["glyph"].get(k, 0) for k in ("fail", "shape"))
     label_bad = stats["label"].get("fail", 0)
     journal.lint("layers-overlay-mark", glyph_bad == 0 and label_bad == 0, stage="marks", unit="layers",
