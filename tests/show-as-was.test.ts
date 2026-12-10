@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { loadRegistry, readTemplates, registryProblems, sitePages } from "../scripts/lib/films.mjs";
+import { loadRegistry, marqueeFilm, readTemplates, registryProblems, sitePages } from "../scripts/lib/films.mjs";
 import {
   LEXICON,
   copyFindings,
@@ -81,7 +81,7 @@ describe("the site's copy shows as was and never tells", () => {
   it("every generated page's words and meta description, against the film it shows", () => {
     type F = { slug: string; status: string; dates: string };
     const films = registry.films as F[];
-    const marquee = films.find((f) => f.status === "live") as F;
+    const marquee = marqueeFilm(registry) as F;
     // the home page lists every film with its own dates, so its words are read against the latest horizon among them
     const latest = films.map((f) => horizonFromDates(f.dates)).sort((a, b) => (a![1] < b![1] ? 1 : -1))[0];
     for (const [page, html] of Object.entries(pages as Record<string, string>)) {

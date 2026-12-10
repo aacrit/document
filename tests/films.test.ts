@@ -56,15 +56,15 @@ const rawFilms = () => yamlParse(read("contract.yaml")).films;
 const partition = () => clone(registry.films.find((f: Film) => f.slug === "partition-of-india"));
 
 describe("films.json", () => {
-  it("as shipped: Partition, The Next Village, Real World and Market Street all live, Partition on the marquee", () => {
+  it("as shipped: Partition, The Next Village, Real World and Market Street all live, The Next Village on the marquee", () => {
     expect(registryProblems(live)).toEqual([]);
     expect(listedFilms(live).map((f: Film) => [f.slug, f.status, f.order])).toEqual([
-      ["partition-of-india", "live", 1],
-      ["smallpox-eradication", "live", 2],
+      ["smallpox-eradication", "live", 1],
+      ["partition-of-india", "live", 2],
       ["real-world", "live", 3],
       ["market-street", "live", 4],
     ]);
-    expect(marqueeFilm(live).slug).toBe("partition-of-india");
+    expect(marqueeFilm(live).slug).toBe("smallpox-eradication");
     const nv = live.films.find((f: Film) => f.slug === "smallpox-eradication");
     expect(nv.title).toBe("The Next Village");
     expect(nv.poster).toBe("poster.jpg");
@@ -104,8 +104,8 @@ describe("films.json", () => {
     expect(p["f/real-world/sources/index.html"]).toBeDefined();
     expect(p["f/real-world/correct/index.html"]).toBeDefined();
     expect(p["index.html"]).toContain('<li><a href="/f/real-world/"><span class="t">Real World</span>');
-    // Partition keeps the marquee.
-    expect(marqueeFilm(live).slug).toBe("partition-of-india");
+    // The Next Village keeps the marquee.
+    expect(marqueeFilm(live).slug).toBe("smallpox-eradication");
   });
 
   it("as shipped: Market Street carries the founder-approved copy (2026-11-02) word for word, and no caption track it has not reviewed", () => {
@@ -139,7 +139,7 @@ describe("films.json", () => {
     expect(p["f/market-street/sources/index.html"]).toBeDefined();
     expect(p["f/market-street/correct/index.html"]).toBeDefined();
     expect(p["index.html"]).toContain('<li><a href="/f/market-street/"><span class="t">Market Street</span>');
-    expect(marqueeFilm(live).slug).toBe("partition-of-india");
+    expect(marqueeFilm(live).slug).toBe("smallpox-eradication");
   });
 
   it("escapes every registry value it writes into a page, attributes included", () => {
@@ -368,9 +368,9 @@ describe("the contract, expanded from films.json", () => {
     expect(rw.find((c: { type: string }) => c.type === "json_has")).toMatchObject({ path: "/media/real-world/sources.json", field: "balance.sides", requires: "deployed" });
     // No English track is reviewed yet, so the contract asks for none.
     expect(rw.some((c: { path?: string }) => /captions-/.test(c.path ?? ""))).toBe(false);
-    expect(forFilm("partition-of-india")).toHaveLength(25);
+    expect(forFilm("partition-of-india")).toHaveLength(24);
     const nv = forFilm("smallpox-eradication");
-    expect(nv).toHaveLength(22);
+    expect(nv).toHaveLength(23);
     expect(nv.some((c: { name: string }) => /has no page until/.test(c.name))).toBe(false);
     expect(nv.find((c: { type: string }) => c.type === "json_has")).toMatchObject({ path: "/media/smallpox-eradication/sources.json", field: "balance.sides" });
   });
