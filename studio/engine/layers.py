@@ -948,3 +948,82 @@ def write_layers(plan: dict, run_dir: Path, master: Path | None, journal: Journa
                                "plates_bytes": sum(pl["bytes"] for pl in plates),
                                "overlay_bytes": manifest["overlay"]["bytes"]})
     return manifest_path
+
+
+# --------------------------------------------------------------------------
+# Free trims (founder ruling 2026-12-10): the founder's own plates, re-mapped
+# --------------------------------------------------------------------------
+
+
+def retimed_specs(plan: dict, old: dict, segments: list[dict]) -> list[dict]:
+    """Each shot of the re-timed plan as a spec on its existing plate: the same file and frames, ``plate_in`` where
+    the founder's trim now starts it (``old`` is the layers.json the route was built with; ``segments`` retime.json's
+    map). The plan's shots must be the map's, frame for frame."""
+    plates = {p["shot"]: p for p in old["plates"]}
+    by = {s["shot"]: s for s in segments}
+    specs = []
+    for s in plan["shots"]:
+        sg, pl = by.get(s["id"]), plates.get(s["id"])
+        if sg is None or pl is None:
+            raise LayersRefused(f"--layers (re-timed): shot {s['id']} has no plate in the route or no place in the map")
+        n = s["f1"] - s["f0"]
+        if (s["f0"], n) != (sg["new"], sg["n"]):
+            raise LayersRefused(f"--layers (re-timed): shot {s['id']} plans frames {s['f0']} to {s['f1']}; the founder's "
+                                f"timeline plays it at {sg['new']} for {sg['n']} (re-run retime)")
+        pin = int(pl["plate_in"]) + (sg["old"] - int(pl["record_in"]))
+        if pin < 0 or pin + n > int(pl["frames"]):
+            raise LayersRefused(f"--layers (re-timed): shot {s['id']} needs plate frames {pin} to {pin + n} of "
+                                f"{pl['frames']}")
+        specs.append(dict(pl, record_in=s["f0"], record_out=s["f1"], record_last=s["f1"] - 1, record_frames=n,
+                          head_frames=pin, plate_in=pin, plate_out=pin + n, plate_last=pin + n - 1,
+                          tail_frames=int(pl["frames"]) - pin - n,
+                          dissolve_out_frames=dissolve_out_frames(plan, plan["shots"].index(s))))
+    return specs
+
+
+def write_retimed_layers(plan: dict, run_dir: Path, journal: Journal, *, draft: bool = False) -> Path:
+    """layers.json for the re-timed film: the route's plates (none re-rendered), the timeline from the re-timed plan
+    (its dissolves and dips where they now fall), and the overlay drawn again for it (its marks, lower thirds and
+    subtitles sit on the new frames). The layers.json it replaces is kept as layers.pre-retime.json."""
+    layers_dir = run_dir / "layers"
+    lj = layers_dir / "layers.json"
+    pre = layers_dir / "layers.pre-retime.json"
+    old = json.loads((pre if pre.is_file() else lj).read_text(encoding="utf-8"))
+    if not pre.is_file():
+        shutil.copyfile(lj, pre)
+    rt = json.loads((run_dir / "retime.json").read_text(encoding="utf-8"))
+    specs = retimed_specs(plan, old, rt["segments"])
+    for sp in specs:                                     # a dissolve's outgoing frames must be in the plate's tail
+        if sp["dissolve_out_frames"] > sp["tail_frames"]:
+            raise LayersRefused(f"--layers (re-timed): shot {sp['shot']} dissolves out over {sp['dissolve_out_frames']} "
+                                f"frames; its plate has {sp['tail_frames']} after the trim")
+    overlay_path = layers_dir / OVERLAY_DIR
+    stats = cached_overlay(plan, overlay_path)
+    if stats is None:
+        stats = render_overlay(plan, overlay_path,
+                               sink=lambda msg: journal.event("timing", "assembly", "overlay", lens="frame", **msg))
+    glyph_bad = sum(stats["glyph"].get(k, 0) for k in ("fail", "shape"))
+    journal.lint("layers-overlay-mark", glyph_bad == 0 and stats["label"].get("fail", 0) == 0, stage="marks",
+                 unit="layers", grammar="A16, A42", phase="post-render",
+                 evidence={"glyph": stats["glyph"], "label": stats["label"], "fail_frames": stats["fail_frames"],
+                           "retimed": True})
+    if glyph_bad or stats["label"].get("fail", 0):
+        raise R.Refused(f"--layers (re-timed): the overlay's mark probes failed on frames {stats['fail_frames']}")
+    ov_index = json.loads((overlay_path / "index.json").read_text(encoding="utf-8"))
+    files = {k: v for k, v in old["files"].items() if k.startswith("plates/")}
+    files[OVERLAY_INDEX] = sha256_file(overlay_path / "index.json")
+    manifest = dict(old, run=journal.run, draft=bool(draft), frames=plan["frames"], plates=specs,
+                    timeline=timeline(plan, specs), files=files,
+                    overlay=dict(old["overlay"], frames_sha256=ov_index["frames_sha256"], bytes=stats.get("bytes"),
+                                 frames=plan["frames"], record_out=plan["frames"], record_last=plan["frames"] - 1,
+                                 probes=stats),
+                    retimed={"from": "the founder's trims in Resolve (retime.json)", "segments": len(rt["segments"]),
+                             "plates_rendered": 0})
+    part = lj.with_name(lj.name + ".part")
+    part.write_text(json.dumps(manifest, indent=2, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+    os.replace(part, lj)
+    journal.artifact("assembly", lj, unit="layers", role="layers/layers.json")
+    journal.decision("assembly", f"--layers (re-timed): {len(specs)} plates re-mapped, none rendered; the overlay drawn "
+                     "for the re-timed film", "founder ruling 2026-12-10: free trims", unit="layers",
+                     evidence={"segments": len(rt["segments"]), "frames": plan["frames"]})
+    return lj

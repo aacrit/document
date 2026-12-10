@@ -10579,7 +10579,7 @@ def render(film: Path | str, out: Path | str | None = None, *, height: int = 108
            encode_preset: str = "slow", draft: bool = False, fit_voices_opt: bool = False, audio_only: bool = False,
            until_s: float | None = None, shots: str | tuple | None = None, journal: Journal | None = None,
            write_stems: bool = False, write_layers: bool = False, mono: bool = False,
-           remix: Path | str | None = None, no_master: bool = False) -> dict:
+           remix: Path | str | None = None, no_master: bool = False, use_fitted: bool = False) -> dict:
     film = Path(film).resolve()
     out = Path(out).resolve() if out else film / "out"
     W, H = frame_size(height)
@@ -10668,6 +10668,16 @@ def render(film: Path | str, out: Path | str | None = None, *, height: int = 108
         if missing:
             raise Refused(f"fonts not found ({missing[0]}); run npm ci in the repo")
         play = json.loads((film / "screenplay.json").read_text(encoding="utf-8"))
+        if use_fitted:                      # free trims (retime.py): the route's own re-timed screenplay
+            if not no_master or fit_voices_opt:
+                raise Refused("--use-fitted is the Resolve route's re-run after free trims: with --no-master, never "
+                              "with --fit-voices")
+            fitted_in = out / "screenplay.fitted.json"
+            if not fitted_in.is_file():
+                raise Refused(f"--use-fitted: no {fitted_in} (run python -m studio.engine.retime first)")
+            play = json.loads(fitted_in.read_text(encoding="utf-8"))
+            journal.human("scout", f"--use-fitted: the route's re-timed screenplay ({fitted_in.name}), every lint "
+                          "binding as on a final", override="--use-fitted")
         if fit_voices_opt:
             journal.human("scout", "--fit-voices: voice lines may move later and their shots grow", override="--fit-voices")
             play = fit_voices(play, film, journal)
@@ -10918,8 +10928,11 @@ def render(film: Path | str, out: Path | str | None = None, *, height: int = 108
             from studio.engine import layers as LY
             current.update(stage="assembly", unit="layers")
             with journal.unit("assembly", "layers", size={"driver": "frames", "value": plan["frames"]}):
-                layers_manifest = LY.write_layers(plan, run_dir, None, journal, asset_hash=asset_hash, env_key=env_key,
-                                                  workers=n, min_free_gb=min_free_gb, draft=draft)
+                if use_fitted and (run_dir / "retime.json").is_file():   # free trims: the founder's plates, re-mapped
+                    layers_manifest = LY.write_retimed_layers(plan, run_dir, journal, draft=draft)
+                else:
+                    layers_manifest = LY.write_layers(plan, run_dir, None, journal, asset_hash=asset_hash,
+                                                      env_key=env_key, workers=n, min_free_gb=min_free_gb, draft=draft)
         if no_master:
             journal.decision("assembly", "--no-master: no segments and no master; the post-render checks run on the "
                              "Resolve export (--finish)", "founder ruling 2026-12-10: every unstarted film finishes in "
@@ -11393,6 +11406,9 @@ def main(argv=None) -> int:
                          "(no segments, no master); --stems then writes the Resolve layout (resolvestems.py: the final "
                          "mix as beds, regions and every line, frame-aligned, summing to the programme); every lint "
                          "binds as on a final render (--draft makes them warnings). Resolve renders the master")
+    ap.add_argument("--use-fitted", dest="use_fitted", action="store_true",
+                    help="with --no-master: plan from <out>/screenplay.fitted.json (the founder's free trims, written by "
+                         "python -m studio.engine.retime); with --layers the plates are the route's own, re-mapped")
     ap.add_argument("--mono", action="store_true",
                     help="the fallback: a mono programme and a mono master, as rendered before A58 (default: stereo)")
     a = ap.parse_args(argv)
@@ -11408,7 +11424,7 @@ def main(argv=None) -> int:
         s = render(a.film, a.out, height=a.res, from_shot=a.from_shot, workers=a.workers, burn_subtitles=a.burn_subtitles,
                    draft=a.draft, fit_voices_opt=a.fit_voices, audio_only=a.audio_only, until_s=a.until_s, shots=a.shots,
                    write_stems=a.stems, write_layers=a.layers, mono=a.mono, remix=a.remix,
-                   no_master=a.no_master)
+                   no_master=a.no_master, use_fitted=a.use_fitted)
     except Refused as e:
         print(f"render: refused: {e}", file=sys.stderr)
         return 2

@@ -280,9 +280,17 @@ def _finish(film, route, export, edits, drp, resolve_version, journal) -> dict:
     journal.lint("finish-master-peak", tp_ok, stage="finish", phase="post-render", grammar="8.5",
                  evidence=dict(mloud, ceiling_dbtp=R.TARGET_TP + 0.5, note="after the AAC encode"))
     _need(tp_ok, f"the AAC master peaks at {mloud['input_tp']:.2f} dBTP")
+    # the post-render truth checks a master gets, on this one (as --remix does): archival sound in sync with its
+    # picture (A33(1c)), the series titles heard (A40); after free trims these judge the film as the founder cut it
+    sync = R.CL.rendered_sync_lints(journal, plan, master, draft=False)
+    _need(not sync, f"archival sync (post-render, A33) on the master: {'; '.join(sync)}")
+    titles = R.title_audio_rendered(journal, plan, master, span=None, draft=False)
+    _need(not titles, f"title-audio (post-render, A40) on the master: {'; '.join(titles)}")
     fin = {"route": "resolve", "resolve_version": resolve_version, "export_sha256": sha256_file(export),
            "drp_sha256": sha256_file(drp) if drp and Path(drp).is_file() else None,
            "layers_run": lj.get("run"), "stems_run": sj.get("run"),
+           "retimed": json.loads((route / "retime.json").read_text(encoding="utf-8")).get("changes")
+           if (route / "retime.json").is_file() and lj.get("retimed") else None,
            "edits": (edits or {}).get("spans") or [], "null": {k: nt[k] for k in ("windows", "worst_dbfs", "over")},
            "picture": {"frames": len(scores), "median_psnr_db": round(med, 2)}}
     extra = {"loudness": {"output_i": mloud["input_i"], "output_tp": mloud["input_tp"], "output_lra": mloud["input_lra"],
