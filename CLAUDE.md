@@ -100,6 +100,9 @@ See `CHARTER.md` for its surfaces and kill dates, and `contract.yaml` for what
 - `python -m studio.engine.finish <film dir> --route <dir> --export <file.mov> [--edits <json>]` (`studio/engine/finish.py`):
   a Resolve export of the route's timeline (Linear PCM sound) checked as a final (null against the stems outside the
   declared edits, loudness, A58, the picture against its layers) and written as `<route>/master.mp4` + sources.json.
+- `python -m studio.engine.retime <film dir> --route <dir> --edits <edits.json>` (`studio/engine/retime.py`): the founder's
+  trims in Resolve (free trims) re-time the route's screenplay copy and score take; then `render --no-master --layers
+  --stems --use-fitted` re-runs the route as a final (plates re-mapped, beds and overlay rebuilt, every lint judged).
 - `python -m studio.engine.render <film dir> --shots <id>..<id> [--out <dir>]`: a check render of that span (whole film planned and linted, the full mix cut to it) to `<out>/master.shots-<a>-<b>.mp4`.
   Not read-only: it writes the same film-folder caches a full render does (bounds, spans, the A46 levels record).
 - Sound is stereo (GRAMMAR A58): every bus is its mono mid plus a side, the master AAC stereo; `--mono` renders mono as
