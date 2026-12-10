@@ -11249,6 +11249,8 @@ def sources_only(film: Path | str, out: Path | str | None = None, *, journal: Jo
         extra["loudness"] = public_loudness(prev["loudness"], out)
     if "audio" in prev and same:            # A58: the master's channels, as its render recorded them
         extra["audio"] = prev["audio"]
+    if "finish" in prev and same:           # the Resolve route: how this master was finished (finish.py)
+        extra["finish"] = prev["finish"]
     # carried forward: the master's own run (never this rewrite's) and its draft-ness, as planned here
     extra.update(master="master.mp4", master_sha256=master_sha,
                  master_run=(prev.get("master_run") or prev.get("run")) if same else None, draft=bool(draft))

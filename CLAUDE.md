@@ -97,6 +97,9 @@ See `CHARTER.md` for its surfaces and kill dates, and `contract.yaml` for what
   alpha overlay and a manifest under `<out>/layers`, after the master. `--no-master` (the Resolve route) writes only the
   layers and the stems, in the Resolve layout (`studio/engine/resolvestems.py`), with every lint binding as on a final. A ledger item with `placeholder: true` is refused on a final render
   (`placeholder-media`); `--draft`, `--shots` and sheets warn and record it, and release refuses any draft master.
+- `python -m studio.engine.finish <film dir> --route <dir> --export <file.mov> [--edits <json>]` (`studio/engine/finish.py`):
+  a Resolve export of the route's timeline (Linear PCM sound) checked as a final (null against the stems outside the
+  declared edits, loudness, A58, the picture against its layers) and written as `<route>/master.mp4` + sources.json.
 - `python -m studio.engine.render <film dir> --shots <id>..<id> [--out <dir>]`: a check render of that span (whole film planned and linted, the full mix cut to it) to `<out>/master.shots-<a>-<b>.mp4`.
   Not read-only: it writes the same film-folder caches a full render does (bounds, spans, the A46 levels record).
 - Sound is stereo (GRAMMAR A58): every bus is its mono mid plus a side, the master AAC stereo; `--mono` renders mono as
