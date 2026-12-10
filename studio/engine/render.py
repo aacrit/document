@@ -4024,6 +4024,7 @@ def build_plan(film: Path, *, W: int, H: int, burn_subtitles: bool, journal: Jou
         "sound_contract": sound_contract, "silences_declared": sorted(declared, key=lambda d: d["start_s"]),
         "archival_lows": BD.archival_lows(play),
         "phone_check_waiver": play.get("phone_check_waiver"),      # a residue granted by a ruling (score.phone_check)
+        "score_waivers": play.get("score_waivers") or [],         # founder waivers of named score lints (score_waiver)
         # 6.2 refined (2026-12-07): each reading line's credit state (computer, converted, archival)
         "read_kinds": VS.read_kinds(play),
         # RH-11: a human narrator's timing manifest (durations, extents, word times, hashes; never audio) and its
@@ -9720,6 +9721,67 @@ def a60_gap_map(plan: dict, spans, *, sources=None) -> list[dict]:
                       transitions=doors, featured=featured, chapters=a60_chapters(plan), lows=plan.get("archival_lows") or [])
 
 
+WAIVER_AT_TOL_S = 1.0               # a silence-tail waiver's listed time, against the cut the lint measures
+WAIVER_TAIL_TOL_S = 0.25            # and its tail: never more than this shorter than the founder heard
+
+
+def score_waiver(plan: dict, rule: str, unit: str, evidence: dict) -> tuple[dict | None, str | None]:
+    """The founder's waiver (``score_waivers``, house form {by: founder, date, ruling, rule, unit, ...}) that covers
+    this failed score or A60 lint, and why a near one does not. A waiver names its rule and unit exactly; a
+    silence-tail waiver names its cuts' times (``music@38.4`` or ``music@360.3,909.8``) and, with ``measured_s``, their
+    tails, and covers the lint only when every cut it measures is listed and no tail is shorter than the founder
+    heard. A waiver without ``by: founder`` and a ``ruling`` waives nothing. Returns (waiver, None) or (None, why)."""
+    near = None
+    for w in plan.get("score_waivers") or []:
+        if not isinstance(w, dict) or w.get("rule") != rule:
+            continue
+        if w.get("by") != "founder" or not w.get("ruling"):
+            near = near or f"a waiver of {rule} without by: founder and a ruling"
+            continue
+        if rule == "silence-tail":
+            u = str(w.get("unit") or "")
+            if not u.startswith("music@"):
+                continue
+            try:
+                listed = [float(x) for x in u.split("@", 1)[1].split(",")]
+            except ValueError:
+                near = f"silence-tail waiver unit {u!r} lists no times"
+                continue
+            heard = w.get("measured_s")
+            heard = [heard] if isinstance(heard, (int, float)) else list(heard or [])
+            cuts = evidence.get("cuts") or []
+            miss = [c["at_s"] for c in cuts if not any(abs(c["at_s"] - t) <= WAIVER_AT_TOL_S for t in listed)]
+            if miss:
+                near = f"silence-tail at {miss} is not in the waiver ({u})"
+                continue
+            if heard and len(heard) == len(listed):
+                short = [c["at_s"] for c in cuts for t, h in zip(listed, heard)
+                         if abs(c["at_s"] - t) <= WAIVER_AT_TOL_S and c["tail_s"] < h - WAIVER_TAIL_TOL_S]
+                if short:
+                    near = f"silence-tail at {short} is shorter than the founder heard"
+                    continue
+            return w, None
+        if w.get("unit") == unit:
+            return w, None
+    return None, near
+
+
+def _waived_lint(journal: Journal, plan: dict, c: dict, grammar: str) -> bool:
+    """A failed binding lint the founder waived: journaled as a warning naming the ruling, and a decision. True when
+    waived (the caller does not refuse)."""
+    w, near = score_waiver(plan, c["rule"], c["unit"], c["evidence"])
+    if w is None:
+        if near:
+            journal.decision("assembly", f"{c['rule']} ({c['unit']}): a founder waiver is near but does not cover it",
+                             near, unit=c["unit"])
+        return False
+    journal.lint(c["rule"], False, stage="assembly", phase="preflight", unit=c["unit"], severity="warn", grammar=grammar,
+                 evidence=dict(c["evidence"], waiver=w, result="waived by the founder: a warning, never a refusal"))
+    journal.decision("assembly", f"{c['rule']} ({c['unit']}) waived", f"founder: {w.get('ruling')}", unit=c["unit"],
+                     who="founder", waiver=w)
+    return True
+
+
 def a60_lints(journal: Journal, plan: dict, stems: dict, *, draft: bool = False) -> list[str]:
     """A60, the bed contract, on the music as the mix played it (bed.checks): bed-under-speech, gap-lift, gap-rise,
     bed-hold, transition-door, transition-consistency, coverage-floor, declared-silence-only, silence-tail and
@@ -9739,6 +9801,8 @@ def a60_lints(journal: Journal, plan: dict, stems: dict, *, draft: bool = False)
                        room=a["room"])
     out = []
     for c in checks:
+        if not c["ok"] and not draft and _waived_lint(journal, plan, c, "A60"):
+            continue
         journal.lint(c["rule"], c["ok"], stage="assembly", phase="preflight", unit=c["unit"],
                      severity="warn" if draft else "block", grammar="A60", evidence=c["evidence"])
         if not c["ok"] and not draft:
@@ -9788,6 +9852,8 @@ def score_lints(journal: Journal, plan: dict, stems: dict, *, draft: bool = Fals
         log_only = bool(c.get("canary")) and canary
         extra = {"canary": f"A29 take: log-only until {SC.TAKE_CANARY_UNTIL}" if log_only else
                  f"A29 take: blocking since {SC.TAKE_CANARY_UNTIL}"} if c.get("canary") else {}
+        if not c["ok"] and not draft and not log_only and _waived_lint(journal, plan, c, "8.5, A29, A29 refined"):
+            continue
         journal.lint(c["rule"], c["ok"], stage="assembly", phase="preflight", unit=c["unit"],
                      severity="warn" if draft or log_only else "block",
                      grammar="8.4 (revised), A29 take" if c.get("canary") else "8.5, A29, A29 refined",
@@ -10394,7 +10460,11 @@ def sources_doc(plan: dict, journal: Journal, extra: dict) -> dict:
                                   for s in r["shots"] if isinstance(s.get("intent"), str) and s["intent"] in BLACK_INTENTS],
             "score_standard": plan.get("score_standard") or dict(SC.STANDARD),
             # 11.1: every shot or heard line that cites a placeholder (placeholder-media); release-film refuses any
-            "placeholder_media": list(plan.get("placeholder_media") or []), **extra}
+            "placeholder_media": list(plan.get("placeholder_media") or []),
+            # the founder's waivers of named score lints, as the release record states them (score_waiver)
+            "score_waivers": [{k: w.get(k) for k in ("rule", "unit", "by", "date", "ruling", "why") if w.get(k) is not None}
+                              for w in plan.get("score_waivers") or [] if isinstance(w, dict)],
+            **extra}
 
 
 def readings_doc(plan: dict, *, durations: bool = True) -> list[dict]:
