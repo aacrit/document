@@ -10509,7 +10509,7 @@ def render(film: Path | str, out: Path | str | None = None, *, height: int = 108
            encode_preset: str = "slow", draft: bool = False, fit_voices_opt: bool = False, audio_only: bool = False,
            until_s: float | None = None, shots: str | tuple | None = None, journal: Journal | None = None,
            write_stems: bool = False, write_layers: bool = False, mono: bool = False,
-           remix: Path | str | None = None) -> dict:
+           remix: Path | str | None = None, no_master: bool = False) -> dict:
     film = Path(film).resolve()
     out = Path(out).resolve() if out else film / "out"
     W, H = frame_size(height)
@@ -10520,6 +10520,12 @@ def render(film: Path | str, out: Path | str | None = None, *, height: int = 108
     remix = Path(remix).resolve() if remix else None
     if remix is not None:
         audio_only = True
+    # The Resolve route (founder ruling 2026-12-10): --no-master writes the stems and/or the layers a finishing timeline
+    # is built from, and no segments and no master: Resolve renders the master, --finish checks it. Its lints bind as a
+    # final render's (only --draft makes them warnings), as a remix's do.
+    if no_master and not audio_only and (write_layers or write_stems):
+        audio_only = True
+    final_sound = remix is not None or no_master
     pair = None
     if shots is not None:
         try:
@@ -10528,7 +10534,7 @@ def render(film: Path | str, out: Path | str | None = None, *, height: int = 108
             pair = None
     resume_cmd = f"python -m studio.engine.render {film} --out {out} --res {height}" + (
         f" --until {until_s:g}" if until_s is not None else "") + (f" --shots {pair[0]}..{pair[1]}" if pair else "") + (
-        " --layers" if write_layers else "") + (" --mono" if mono else "")
+        " --layers" if write_layers else "") + (" --mono" if mono else "") + (" --no-master" if no_master else "")
     # A check render (--until, --shots) keeps its segments, mix and outputs apart: it never touches, or passes as, the
     # full render. A span (--shots) is named by its ends.
     check = (f"check-{until_s:g}s" if until_s is not None
@@ -10543,7 +10549,7 @@ def render(film: Path | str, out: Path | str | None = None, *, height: int = 108
     settings = {"height": H, "width": W, **rate0, "workers": workers, "from": from_shot, "burn_subtitles": burn_subtitles,
                 "min_free_gb": min_free_gb, "encode_preset": encode_preset, "draft": draft, "fit_voices": fit_voices_opt,
                 "audio_only": audio_only, "until_s": until_s, "shots": f"{pair[0]}..{pair[1]}" if pair else shots,
-                "audio": "mono" if mono else "stereo"}
+                "audio": "mono" if mono else "stereo", "no_master": bool(no_master)}
     current = {"stage": "scout", "unit": None}
     span = None
     n_req = int(workers)
@@ -10559,6 +10565,12 @@ def render(film: Path | str, out: Path | str | None = None, *, height: int = 108
         # licences, marks, transitions, dips, zoom limits, A7 framing, voice-overlap, then A7 on each
         # still's own first frame. The rendered pixels are checked again after motion (phase post-render).
         journal.stage("scout", "start", phase="preflight")
+        if no_master and not (write_layers or write_stems):
+            raise Refused("--no-master needs --layers and/or --stems: it writes what a Resolve timeline is built from, "
+                          "nothing else")
+        if no_master and (shots is not None or until_s is not None or remix is not None or mono or fit_voices_opt):
+            raise Refused("--no-master with --shots, --until, --remix, --mono or --fit-voices: not supported (the Resolve "
+                          "route's layers and stems are the whole fitted film's, in stereo: fit the screenplay first)")
         if shots is not None:      # a span of the film: its own exclusions, before any work
             pair = parse_shots(shots)
             if until_s is not None:
@@ -10573,7 +10585,7 @@ def render(film: Path | str, out: Path | str | None = None, *, height: int = 108
                           "stereo sound on the whole master)")
         if remix is not None and (not remix.is_file() or remix == (out / "master.mp4").resolve()):
             raise Refused(f"--remix {remix}: the master must exist and is never overwritten (write the remix to another --out)")
-        if write_layers and (shots is not None or until_s is not None or audio_only):
+        if write_layers and (shots is not None or until_s is not None or (audio_only and not no_master)):
             raise Refused("--layers with --shots, --until or --audio-only: not supported (the layers are the whole "
                           "film's: every shot's plate and one full-length overlay pass)")
         if draft:
@@ -10601,7 +10613,7 @@ def render(film: Path | str, out: Path | str | None = None, *, height: int = 108
                 f"{b['unit']}: {b['file']} ({b['why']})" for b in bad_sources))
         with journal.unit("scout", "plan", size={"driver": "items", "value": 0}) as u:
             plan = build_plan(film, W=W, H=H, burn_subtitles=burn_subtitles, journal=journal, play=play, draft=draft,
-                              until_s=until_s, check=shots is not None or until_s is not None or (audio_only and remix is None))
+                              until_s=until_s, check=shots is not None or until_s is not None or (audio_only and not final_sound))
             u.size = {"driver": "items", "value": len(plan["shots"])}
         if plan["placeholder_media"]:   # kept only by a draft or a check render (placeholder-media blocks a final one)
             # what this run writes, said as it is: a span writes no sources file, --audio-only no master
@@ -10616,7 +10628,7 @@ def render(film: Path | str, out: Path | str | None = None, *, height: int = 108
                           placeholder_media=plan["placeholder_media"])
         # E15: binding on a run that renders the final frames; --draft, --audio-only (no frames) and --until (a check
         # render) journal them as warnings
-        advisory = draft or (audio_only and remix is None) or until_s is not None
+        advisory = draft or (audio_only and not final_sound) or until_s is not None
         lt_refusals = (lower_third_time_lints(journal, plan, draft=advisory) + credits_roll_lints(journal, plan, draft=advisory)
                        + label_rate_lint(journal, plan, draft=advisory) + phone_legibility_lint(journal, plan) + mark_key_lints(journal, dict(plan, until_s=until_s), draft=advisory))
         lt_refusals += black_dip_lints(journal, plan, draft=advisory)
@@ -10780,7 +10792,11 @@ def render(film: Path | str, out: Path | str | None = None, *, height: int = 108
         if write_stems:
             # --stems (loom Phase 2a): additive only, after the loudness pass so the manifest can carry the
             # programme gain after the mix the buses reproduce, and whether the master limiter ran.
-            write_stem_files(run_dir, bus_capture, loud, journal, min_free_gb=min_free_gb, sides=sides)
+            if no_master:                    # the Resolve route: the final mix as placeable files (resolvestems.py)
+                from studio.engine import resolvestems as RS
+                RS.write(run_dir, plan, bus_capture, sides, loud, journal, min_free_gb=min_free_gb, draft=draft)
+            else:
+                write_stem_files(run_dir, bus_capture, loud, journal, min_free_gb=min_free_gb, sides=sides)
         sides = None
         # Pre-flight, before any frame: a final master's loudness is linear, and its limiter only catches peaks (GRAMMAR 8.5).
         refusals = loudness_lints(journal, loud, draft=draft)
@@ -10827,11 +10843,27 @@ def render(film: Path | str, out: Path | str | None = None, *, height: int = 108
             journal.event("stage", "run", None, lens="run.end", status="done", outcome="ok", remix=str(remix),
                           **{k: v for k, v in summary.items() if k != "loudness"})
             return summary
+        layers_manifest = None
+        if no_master and write_layers:       # the Resolve route: the layers with no master (the same pass as below)
+            from studio.engine import layers as LY
+            current.update(stage="assembly", unit="layers")
+            with journal.unit("assembly", "layers", size={"driver": "frames", "value": plan["frames"]}):
+                layers_manifest = LY.write_layers(plan, run_dir, None, journal, asset_hash=asset_hash, env_key=env_key,
+                                                  workers=n, min_free_gb=min_free_gb, draft=draft)
+        if no_master:
+            journal.decision("assembly", "--no-master: no segments and no master; the post-render checks run on the "
+                             "Resolve export (--finish)", "founder ruling 2026-12-10: every unstarted film finishes in "
+                             "DaVinci Resolve", unit="layers" if write_layers else "stems",
+                             evidence={"layers": str(layers_manifest) if layers_manifest else None,
+                                       "stems": str(run_dir / "stems" / "stems.json") if write_stems else None})
         if audio_only:                       # --audio-only: the pre-flight and the sound, no frames and no master
-            journal.stage("assembly", "done", detail={"audio_only": True})
+            journal.stage("assembly", "done", detail={"audio_only": True, "no_master": bool(no_master)})
             summary = {"run": journal.run, "journal": str(journal.path), "mix": str(work / "mix-norm.wav"), "loudness": loud,
                        "partial": bool(check), "until_s": until_s, "placeholder_media": plan["placeholder_media"],
-                       "frames": 0, "duration_s": plan["duration_s"], "wall_s": round(time.perf_counter() - run_t0, 2)}
+                       "frames": 0, "duration_s": plan["duration_s"], "wall_s": round(time.perf_counter() - run_t0, 2),
+                       "no_master": bool(no_master), "draft": bool(draft)}
+            if layers_manifest is not None:
+                summary["layers"] = str(layers_manifest)
             journal.event("stage", "run", None, lens="run.end", status="done", outcome="ok", audio_only=True,
                           **{k: v for k, v in summary.items() if k != "loudness"})
             return summary
@@ -11097,14 +11129,13 @@ def render(film: Path | str, out: Path | str | None = None, *, height: int = 108
         journal.artifact("assembly", master, role="check-master" if check else "master")
         if not span:
             journal.artifact("assembly", sources_path, role="check-sources" if check else "sources")
-        layers_manifest = None
         if write_layers:
             # --layers (loom Phase 2b): additive only, after the master and its lints, so nothing in it reaches the master
             from studio.engine import layers as LY
             current.update(stage="assembly", unit="layers")
             with journal.unit("assembly", "layers", size={"driver": "frames", "value": n_frames}):
                 layers_manifest = LY.write_layers(plan, run_dir, master, journal, asset_hash=asset_hash, env_key=env_key,
-                                                  workers=n, min_free_gb=min_free_gb)
+                                                  workers=n, min_free_gb=min_free_gb, draft=draft)
         journal.stage("assembly", "done")
         wall = time.perf_counter() - run_t0
         journal.timing("run", "total", wall, size={"driver": "seconds", "value": round(dur, 3), "frames": n_frames},
@@ -11285,6 +11316,11 @@ def main(argv=None) -> int:
                     help="A60: make the film's sound again (the pre-flight and the mix, no frames) and put it on this "
                          "existing master's picture without re-encoding it -> <out>/master.mp4; lints bind as on a "
                          "final render (--draft makes them warnings); it writes <out>/sources.json")
+    ap.add_argument("--no-master", dest="no_master", action="store_true",
+                    help="the Resolve route (founder ruling 2026-12-10): with --layers and/or --stems, write only them "
+                         "(no segments, no master); --stems then writes the Resolve layout (resolvestems.py: the final "
+                         "mix as beds, regions and every line, frame-aligned, summing to the programme); every lint "
+                         "binds as on a final render (--draft makes them warnings). Resolve renders the master")
     ap.add_argument("--mono", action="store_true",
                     help="the fallback: a mono programme and a mono master, as rendered before A58 (default: stereo)")
     a = ap.parse_args(argv)
@@ -11299,7 +11335,8 @@ def main(argv=None) -> int:
     try:
         s = render(a.film, a.out, height=a.res, from_shot=a.from_shot, workers=a.workers, burn_subtitles=a.burn_subtitles,
                    draft=a.draft, fit_voices_opt=a.fit_voices, audio_only=a.audio_only, until_s=a.until_s, shots=a.shots,
-                   write_stems=a.stems, write_layers=a.layers, mono=a.mono, remix=a.remix)
+                   write_stems=a.stems, write_layers=a.layers, mono=a.mono, remix=a.remix,
+                   no_master=a.no_master)
     except Refused as e:
         print(f"render: refused: {e}", file=sys.stderr)
         return 2
@@ -11307,6 +11344,12 @@ def main(argv=None) -> int:
         lo = s["loudness"]
         print(f"render: remix, {s['frames']} frames of {a.remix} with the new sound -> {s['master']} "
               f"({lo.get('output_i')} LUFS, {lo.get('output_tp')} dBTP)")
+        print(f"render: journal {s['journal']}")
+        return 0
+    if a.no_master:
+        lo = s["loudness"]
+        print(f"render: no master (the Resolve route), {s['duration_s']:.2f} s; layers {s.get('layers')}; "
+              f"mix {s['mix']} ({lo.get('output_i')} LUFS, {lo.get('output_tp')} dBTP)")
         print(f"render: journal {s['journal']}")
         return 0
     if a.audio_only:

@@ -2,16 +2,20 @@
 
 A render with ``--layers`` also writes the film as layers a finishing timeline can move:
 
-- ``<out>/layers/plates/<shot>.<key>.mov``: each shot's clean plate, ProRes 422 HQ at the
-  master rate: the shot's own picture (``Pictures.shot``) with nothing drawn over it and no
+- ``<out>/layers/plates/<shot>.<key>.mov``: each shot's clean plate, H.264 High 4:2:0 (x264
+  crf 12 with a 1 s GOP: the engine's own intermediate grade, 6 crf steps finer than the master's
+  4:2:0 crf 18; ProRes 422 HQ needed about 37 GB for a 25-minute film where C: has about 6) at
+  the master rate: the shot's own picture (``Pictures.shot``) with nothing drawn over it and no
   transition or dip applied, plus handles. An archival clip's handles are its own source
   frames before its in point and after its out point, as far as the source (or its cached
   span, A26) goes, up to HANDLE_S each side. A still, a tour, a card or a series title extends
   its first and its last frame. Where the next shot dissolves out of this one, the tail
   starts with exactly the frames that dissolve shows. A JSON sidecar beside each plate gives
   the shot id, its record in and out, the plate frames they fall on and its handle frames.
-- ``<out>/layers/overlay.mov``: one full-length pass, ProRes 4444 with alpha at the master
-  rate: everything ``compose`` draws over the picture (lower thirds, text overlays, burned
+- ``<out>/layers/overlay/<frame>.png``: one full-length pass, a PNG RGBA image sequence at the
+  master rate, numbered from 0 (lossless; about 8 KB a frame that holds only the dot; a frame
+  identical to the one before it is a hard link to it), with ``overlay/index.json`` giving every
+  frame's sha256: everything ``compose`` draws over the picture (lower thirds, text overlays, burned
   subtitles, the watermark and the provenance mark with its own clock, A16/A42), drawn by the
   same ``render.draw_overlays`` onto a transparent canvas. A dip's black hold and a series
   title that carries its own marks (A40) are transparent, as compose draws nothing there.
@@ -23,7 +27,9 @@ A render with ``--layers`` also writes the film as layers a finishing timeline c
   (``compose_layers``). Every range is half-open ``[in, out)``; each ``*_out`` field has an
   inclusive ``*_last`` sibling (``*_out - 1``).
 
-Nothing here changes the master: the flag adds a folder after the master is written."""
+Nothing here changes the master: the flag adds a folder after the master is written. On the
+Resolve route (``--no-master``, founder ruling 2026-12-10) there is no master: layers.json's
+``master`` is null, and Resolve renders the film from these layers."""
 
 from __future__ import annotations
 
@@ -47,21 +53,26 @@ from studio.engine import render as R
 from studio.engine import titles as TS
 from studio.engine.journal import Journal, sha256_file
 
-LAYERS_VERSION = 1
+LAYERS_VERSION = 2                  # 2: x264 plates, the overlay a PNG sequence, the master optional (the Resolve route)
 HANDLE_S = 1.0                      # each side of a shot, where its source allows (architecture.md Phase 2)
-PLATE_CODEC = {"codec": "prores_ks", "profile": "hq", "profile_id": 3, "pix_fmt": "yuv422p10le",
-               "name": "ProRes 422 HQ"}
-OVERLAY_CODEC = {"codec": "prores_ks", "profile": "4444", "profile_id": 4, "pix_fmt": "yuva444p10le",
-                 "alpha_bits": 16, "alpha": "straight", "name": "ProRes 4444 with alpha"}
-# Size estimates for the disk floor, in bits a pixel a frame. A plate is at ProRes 422 HQ's
-# nominal rate (220 Mb/s at 1920x1080 and 29.97 fps, Apple's white paper: 3.54) with a
-# margin. The overlay is mostly transparent: on the fixture film at 1080p (2026-11-07) it
-# measured 0.21 a pixel on average over all its frames (the plates 0.71, on synthetic
-# pictures with long flat cards; archival grain sits nearer the nominal rate). Frames carrying a lower third, an overlay or a subtitle are estimated at ProRes
-# 4444's nominal rate (330 Mb/s: 5.3) and the rest at 0.5, over twice the measured average.
-PLATE_BPP = 4.0
-OVERLAY_BPP_BUSY = 5.3
-OVERLAY_BPP_QUIET = 0.5
+PLATE_CODEC = {"codec": "libx264", "profile": "high", "preset": "veryfast", "crf": 12, "pix_fmt": "yuv420p",
+               "gop_s": 1.0, "name": "H.264 High 4:2:0 (x264 crf 12, 1 s GOP)"}
+OVERLAY_CODEC = {"codec": "png", "format": "png_sequence", "pix_fmt": "rgba", "compress_level": 3,
+                 "pattern": "overlay/%06d.png", "start_number": 0, "alpha": "straight",
+                 "name": "PNG RGBA image sequence (lossless, straight alpha)"}
+OVERLAY_DIR = "overlay"
+OVERLAY_INDEX = "overlay/index.json"
+# Size estimates for the disk floor, in bits a pixel a frame (upper bounds, measured 2026-12-10).
+# A plate: the engine's own x264 crf 12 4:4:4 segments measured 0.12 a pixel on The Next Village
+# at 1080p (1.7 GB for 29.6 minutes of archival grain and stills on a moving camera); 4:2:0 at
+# the same crf is smaller. 0.25 is twice that. The overlay at PNG level 3: a 1080p frame holding
+# only the dot is 8.3 KB (0.032 a pixel), one holding a lower third 22.7 KB (0.088); estimated at
+# 0.05 and 0.15 a frame, every frame counted as written (a hard-linked repeat costs less).
+PLATE_BPP = 0.25
+OVERLAY_BPP_BUSY = 0.15
+OVERLAY_BPP_QUIET = 0.05
+PNG_OVERHEAD_BYTES = 4 * 1024       # an overlay frame's NTFS cluster slack and directory entry
+LINK_MAX = 1000                     # NTFS allows 1024 hard links to one file; a longer run starts a fresh copy
 MOV_OVERHEAD_BYTES = 64 * 1024      # a mov's header and index, per file, with room to spare
 
 
@@ -173,7 +184,8 @@ def _plates_bytes(plan: dict, specs: list[dict]) -> int:
 def _overlay_bytes(plan: dict) -> int:
     px = plan["W"] * plan["H"]
     busy = sum(1 for f in range(plan["frames"]) if overlay_busy(plan, f))
-    return int((busy * OVERLAY_BPP_BUSY + (plan["frames"] - busy) * OVERLAY_BPP_QUIET) * px / 8 + MOV_OVERHEAD_BYTES)
+    return int((busy * OVERLAY_BPP_BUSY + (plan["frames"] - busy) * OVERLAY_BPP_QUIET) * px / 8
+               + plan["frames"] * PNG_OVERHEAD_BYTES)
 
 
 def layers_bytes(plan: dict, specs: list[dict]) -> int:
@@ -231,7 +243,8 @@ def remaining_layers_bytes(plan: dict, plates_dir: Path, specs: list[dict], asse
     rendering starts. Returns the estimate and the write plan (``plate_write_plan``)."""
     wp = plate_write_plan(plan, plates_dir, specs, asset_hash, env_key)
     todo_specs = [specs[i] for i in wp["todo"]]
-    need = (_plates_bytes(plan, todo_specs) + _overlay_bytes(plan) + 256 * 1024 * (1 + len(todo_specs))
+    ov = 0 if cached_overlay(plan, Path(plates_dir).parent / OVERLAY_DIR) else _overlay_bytes(plan)
+    need = (_plates_bytes(plan, todo_specs) + ov + 256 * 1024 * (1 + len(todo_specs))
             - wp["stale_bytes"])
     return max(0, int(need)), wp
 
@@ -271,25 +284,48 @@ def _rate(plan: dict) -> str:
     return plan.get("fps_rate") or CAD.rate_str(CAD.HOUSE)
 
 
+def gop_frames(plan: dict) -> int:
+    """PLATE_CODEC's GOP at the master rate, in whole frames (24 at 24, 30 at 30000/1001)."""
+    return max(1, int(round(PLATE_CODEC["gop_s"] * R.fps_of(plan))))
+
+
 def plate_encoder_cmd(plan: dict, out: Path) -> list[str]:
+    g = str(gop_frames(plan))
     return [R.ffmpeg(), "-v", "error", "-y", "-filter_threads", "1", "-f", "rawvideo", "-pix_fmt", "rgb24",
             "-s", f"{plan['W']}x{plan['H']}", "-r", _rate(plan), "-i", "-",
             "-vf", f"scale=out_color_matrix=bt709:out_range=tv,format={PLATE_CODEC['pix_fmt']},"
                    "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv",
-            "-c:v", "prores_ks", "-profile:v", str(PLATE_CODEC["profile_id"]), "-vendor", "apl0", "-threads", "1",
+            "-c:v", "libx264", "-profile:v", PLATE_CODEC["profile"], "-preset", PLATE_CODEC["preset"],
+            "-crf", str(PLATE_CODEC["crf"]), "-g", g, "-keyint_min", g, "-sc_threshold", "0", "-threads", "1",
             "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
             "-video_track_timescale", str(R.master_timescale(plan)), "-f", "mov", str(out)]
 
 
-def overlay_encoder_cmd(plan: dict, out: Path) -> list[str]:
-    return [R.ffmpeg(), "-v", "error", "-y", "-filter_threads", "1", "-f", "rawvideo", "-pix_fmt", "rgba",
-            "-s", f"{plan['W']}x{plan['H']}", "-r", _rate(plan), "-i", "-",
-            "-vf", f"scale=out_color_matrix=bt709:out_range=tv,format={OVERLAY_CODEC['pix_fmt']},"
-                   "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv",
-            "-c:v", "prores_ks", "-profile:v", str(OVERLAY_CODEC["profile_id"]), "-alpha_bits",
-            str(OVERLAY_CODEC["alpha_bits"]), "-vendor", "apl0", "-threads", "1",
-            "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
-            "-video_track_timescale", str(R.master_timescale(plan)), "-f", "mov", str(out)]
+def overlay_frame_name(f: int) -> str:
+    """Frame f's file name inside the overlay folder (OVERLAY_CODEC's pattern)."""
+    return OVERLAY_CODEC["pattern"].split("/", 1)[1] % f
+
+
+def read_overlay(overlay_dir: Path | str, *, start: int = 0, count: int | None = None):
+    """The overlay's frames as 8-bit straight RGBA arrays, ``start`` to ``start + count``, in order, read
+    from its PNG sequence (lossless: exactly what was drawn)."""
+    d = Path(overlay_dir)
+    f = start
+    while count is None or f < start + count:
+        p = d / overlay_frame_name(f)
+        if not p.is_file():
+            return
+        with Image.open(p) as im:
+            yield np.asarray(im.convert("RGBA"))
+        f += 1
+
+
+def overlay_frames_on_disk(overlay_dir: Path | str) -> int:
+    """How many consecutive frames the sequence holds from frame 0."""
+    d, n = Path(overlay_dir), 0
+    while (d / overlay_frame_name(n)).is_file():
+        n += 1
+    return n
 
 
 def read_frames(path: Path | str, W: int, H: int, *, alpha: bool = False, start: int = 0, count: int | None = None):
@@ -542,15 +578,64 @@ def probe_overlay_frame(plan: dict, rgba: np.ndarray, f: int, i: int, bare_rgba)
     return {"glyph": glyph, "label": label, "ink": ink}
 
 
-def render_overlay(plan: dict, path: Path, sink=None) -> dict:
-    """The full-length overlay pass to ``path`` (ProRes 4444 with alpha), with
-    the dot's probes run on every frame's canvas as it is encoded."""
+OVERLAY_PLAN_KEYS = ("W", "H", "fps", "fps_rate", "frames", "shots", "lower_thirds", "overlays", "subtitles", "marks",
+                     "wm_start", "card_spans")
+
+
+def _key_default(o):
+    if isinstance(o, np.ndarray):
+        return {"ndarray": hashlib.sha256(np.ascontiguousarray(o).tobytes()).hexdigest(), "shape": list(o.shape),
+                "dtype": str(o.dtype)}
+    if isinstance(o, (np.integer, np.floating, np.bool_)):
+        return o.item()
+    if isinstance(o, Path):
+        return o.as_posix()
+    return repr(o)
+
+
+def overlay_key(plan: dict) -> str:
+    """What the overlay pass draws from: every plan field draw_overlays and its helpers read (OVERLAY_PLAN_KEYS:
+    the shots whole, the lower thirds, overlays, subtitles, marks, the watermark and the card spans; never the
+    lines or the cues), arrays by their bytes, and the code that draws (this module, the engine's hash, overlays.py).
+    A pass whose overlay/index.json carries this key is reused, not drawn again: a sound-only re-run of the Resolve
+    route keeps its overlay."""
+    rec = {k: plan.get(k) for k in OVERLAY_PLAN_KEYS}
+    rec["code"] = [_CODE_HASH, R.ENGINE_HASH,
+                   hashlib.sha256((Path(__file__).parent / "overlays.py").read_bytes()).hexdigest()[:12]]
+    return hashlib.sha256(json.dumps(rec, sort_keys=True, default=_key_default).encode()).hexdigest()
+
+
+def cached_overlay(plan: dict, path: Path) -> dict | None:
+    """The stats of an overlay already at ``path`` drawn for this plan (its index's key is overlay_key(plan) and
+    every frame is there), else None."""
+    try:
+        idx = json.loads((Path(path) / "index.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if idx.get("plan_key") != overlay_key(plan) or idx.get("frames") != plan["frames"] or not idx.get("stats"):
+        return None
+    if overlay_frames_on_disk(path) != plan["frames"]:
+        return None
+    return dict(idx["stats"], cached=True)
+
+
+def render_overlay(plan: dict, path: Path, sink=None, *, link=os.link) -> dict:
+    """The full-length overlay pass into the folder ``path``: a PNG RGBA sequence (``overlay_frame_name``),
+    the dot's probes run on every frame's canvas as it is written. A frame identical to the one before it is
+    a hard link to that frame's file (at most LINK_MAX to one file; when ``link`` fails a fresh copy is
+    written). Written into ``<path>.part`` and moved into place once every frame is there, with
+    ``index.json``: every frame's sha256 and the sha256 of that list (``frames_sha256``)."""
     t0 = time.perf_counter()
     path = Path(path)
     part = path.with_name(path.name + ".part")
+    if part.exists():
+        shutil.rmtree(part)                                  # a pass that stopped: its frames are never reused
+    part.mkdir(parents=True)
     pics = R.Pictures(plan)                                  # fonts and layout only: no picture is read
-    enc = _Encoder(overlay_encoder_cmd(plan, part), part, "overlay")
-    stats = {"glyph": {}, "label": {}, "fail_frames": [], "transparent_frames": 0, "bare_not_clear": 0}
+    stats = {"glyph": {}, "label": {}, "fail_frames": [], "transparent_frames": 0, "bare_not_clear": 0,
+             "written": 0, "linked": 0, "bytes": 0}
+    shas: list[str] = []
+    prev_raw, prev_file, links = None, None, 0
     try:
         for i, s in enumerate(plan["shots"]):
             for f in range(s["f0"], s["f1"]):
@@ -567,17 +652,43 @@ def render_overlay(plan: dict, path: Path, sink=None) -> dict:
                     stats[k][res[k]] = stats[k].get(res[k], 0) + 1
                 if (res["glyph"] in ("fail", "shape") or res["label"] == "fail") and len(stats["fail_frames"]) < 10:
                     stats["fail_frames"].append(f)
-                enc.write(canvas)
+                out = part / overlay_frame_name(f)
+                raw = arr.tobytes()
+                linked = False
+                if prev_raw is not None and raw == prev_raw and links < LINK_MAX:
+                    try:
+                        link(prev_file, out)
+                        linked = True
+                    except OSError:
+                        pass
+                if linked:
+                    links += 1
+                    stats["linked"] += 1
+                    shas.append(shas[-1])
+                else:
+                    canvas.save(out, "PNG", compress_level=OVERLAY_CODEC["compress_level"])
+                    shas.append(sha256_file(out))
+                    stats["written"] += 1
+                    stats["bytes"] += out.stat().st_size
+                    prev_file, links = out, 0
+                prev_raw = raw
                 if sink is not None and f % max(1, round(plan["fps"])) == 0:
                     sink({"frame": f, "frames": plan["frames"]})
-        enc.finish(plan["frames"])
+        if len(shas) != plan["frames"]:
+            raise R.EncodeError(f"overlay holds {len(shas)} frames, expected {plan['frames']}")
+        index = {"frames": plan["frames"], "pattern": OVERLAY_CODEC["pattern"], "start_number": 0,
+                 "sha256": shas, "frames_sha256": hashlib.sha256("\n".join(shas).encode()).hexdigest(),
+                 "plan_key": overlay_key(plan),
+                 "stats": dict({k: v for k, v in stats.items() if k != "wall_s"}, frames=plan["frames"])}
+        (part / "index.json").write_text(json.dumps(index, separators=(",", ":")), encoding="utf-8")
+        if path.exists():
+            shutil.rmtree(path)
         os.replace(part, path)
     except BaseException:
-        enc.abort()
+        shutil.rmtree(part, ignore_errors=True)
         raise
     finally:
         pics.close()
-    enc.err.close()
     stats["frames"] = plan["frames"]
     stats["wall_s"] = round(time.perf_counter() - t0, 3)
     return stats
@@ -657,24 +768,24 @@ def _prepare_dir(layers_dir: Path) -> None:
         return
     if (layers_dir / "layers.json").is_file():
         return
-    ok = {"plates", "overlay.mov", "overlay.mov.part", "layers.json.part", "layers.json.stale"}
+    ok = {"plates", "overlay", "overlay.part", "layers.json.part", "layers.json.stale"}
     if any(p.name not in ok for p in layers_dir.iterdir()):
         raise LayersRefused(f"--layers: {layers_dir} exists but holds no layers.json, so it is not an earlier "
                             "render's layers; it is left untouched (move or remove it, then render again)")
 
 
-def write_layers(plan: dict, run_dir: Path, master: Path, journal: Journal, *, asset_hash: dict,
+def write_layers(plan: dict, run_dir: Path, master: Path | None, journal: Journal, *, asset_hash: dict,
                  env_key: dict | None, workers: int = 1, min_free_gb: float = R.MIN_FREE_GB,
-                 disk_usage=shutil.disk_usage) -> Path:
+                 disk_usage=shutil.disk_usage, draft: bool = False) -> Path:
     """``--layers``: every shot's clean plate, the overlay pass and layers.json
     under ``run_dir/layers``. Refused before any file is written when the
     estimate would take the out drive under ``min_free_gb``, or when
-    overlay.mov or a stale plate cannot be replaced or removed (WinError 32:
+    the overlay or a stale plate cannot be replaced or removed (WinError 32:
     Resolve or another program has it open). Plates are cached by key like
     segments; a shot's plates under another key are removed."""
     layers_dir = run_dir / "layers"
     plates_dir = layers_dir / "plates"
-    overlay_path = layers_dir / "overlay.mov"
+    overlay_path = layers_dir / OVERLAY_DIR
     manifest_path = layers_dir / "layers.json"
     stale_manifest = layers_dir / "layers.json.stale"
     check_washes(plan)                                   # render's scout checks it too, before the master
@@ -684,7 +795,10 @@ def write_layers(plan: dict, run_dir: Path, master: Path, journal: Journal, *, a
     disk = check_disk(run_dir, need, min_free_gb=min_free_gb, disk_usage=disk_usage)
     # Before anything is written or removed: a file this pass must replace or delete, held open by
     # another program (Resolve, most often), is refused clearly now, not discovered mid-pass.
-    _assert_writable(overlay_path, "the overlay")
+    if overlay_path.is_dir():                            # an earlier pass's overlay: its first frame stands for it
+        _assert_writable(overlay_path / overlay_frame_name(0), "the overlay")
+    elif overlay_path.exists():
+        raise LayersRefused(f"--layers: {overlay_path} exists and is not an overlay folder; move it and render again")
     if plates_dir.exists():
         for old in plates_dir.iterdir():
             if old.name not in wp["keep"] and is_plate_file(old.name):
@@ -772,8 +886,14 @@ def write_layers(plan: dict, run_dir: Path, master: Path, journal: Journal, *, a
                 except BaseException:
                     ex.shutdown(wait=True, cancel_futures=True)
                     raise
-    stats = render_overlay(plan, overlay_path,
-                           sink=lambda msg: journal.event("timing", "assembly", "overlay", lens="frame", **msg))
+    stats = cached_overlay(plan, overlay_path)
+    if stats is not None:
+        journal.decision("assembly", "--layers: the overlay is reused (drawn for this plan already)",
+                         "its overlay/index.json carries this plan's overlay_key", unit="layers",
+                         evidence={"plan_key": overlay_key(plan)})
+    else:
+        stats = render_overlay(plan, overlay_path,
+                               sink=lambda msg: journal.event("timing", "assembly", "overlay", lens="frame", **msg))
     glyph_bad = sum(stats["glyph"].get(k, 0) for k in ("fail", "shape"))
     label_bad = stats["label"].get("fail", 0)
     journal.lint("layers-overlay-mark", glyph_bad == 0 and label_bad == 0, stage="marks", unit="layers",
@@ -793,16 +913,19 @@ def write_layers(plan: dict, run_dir: Path, master: Path, journal: Journal, *, a
         files[rel + ".json"] = sha256_file(p.with_name(p.name + ".json"))
         plates.append(dict(side, file=rel, sha256=files[rel], bytes=p.stat().st_size))
         journal.artifact("assembly", p, unit="layers", role=f"layers/{rel}")
-    files["overlay.mov"] = sha256_file(overlay_path)
-    journal.artifact("assembly", overlay_path, unit="layers", role="layers/overlay.mov")
+    files[OVERLAY_INDEX] = sha256_file(overlay_path / "index.json")
+    ov_index = json.loads((overlay_path / "index.json").read_text(encoding="utf-8"))
+    journal.artifact("assembly", overlay_path / "index.json", unit="layers", role="layers/overlay")
     tl = timeline(plan, plates)
     manifest = {
-        "version": LAYERS_VERSION, "engine": R.ENGINE_MODEL, "film": plan.get("slug"),
+        "version": LAYERS_VERSION, "engine": R.ENGINE_MODEL, "film": plan.get("slug"), "run": journal.run,
+        "draft": bool(draft),
         "width": plan["W"], "height": plan["H"], "fps": R.fps_of(plan), "fps_rate": _rate(plan),
         "timescale": R.master_timescale(plan), "frames": plan["frames"], "handle_s": HANDLE_S,
-        "master": {"file": master.name, "sha256": sha256_file(master)},
+        "master": {"file": master.name, "sha256": sha256_file(master)} if master is not None else None,
         "plates": plates,
-        "overlay": {"file": "overlay.mov", "sha256": files["overlay.mov"], "bytes": overlay_path.stat().st_size,
+        "overlay": {"file": OVERLAY_DIR, "pattern": OVERLAY_CODEC["pattern"], "start_number": 0,
+                    "index": OVERLAY_INDEX, "frames_sha256": ov_index["frames_sha256"], "bytes": stats["bytes"],
                     "frames": plan["frames"], "record_in": 0, "record_out": plan["frames"],
                     "record_last": plan["frames"] - 1, "alpha": OVERLAY_CODEC["alpha"], "codec": OVERLAY_CODEC,
                     "probes": stats},
