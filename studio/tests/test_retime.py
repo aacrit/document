@@ -101,6 +101,20 @@ def test_the_screenplay_follows_the_trims():
     assert "line removed" in whats and "shot re-timed" in whats and any("removed" in w for w in whats)
 
 
+def test_a_clip_whose_points_live_in_its_ledger_gets_them_moved():
+    play = _play()
+    b = play["parts"][0]["shots"][1]
+    del b["in_s"], b["out_s"]
+    b["dur_s"] = 2.0
+    segs = RT.time_map(_layers(), _v1(("A", 0, 48, 24), ("B", 48, 42, 30), ("C", 90, 48, 24)))
+    with pytest.raises(RT.RetimeRefused, match="ledger"):
+        RT.retime_play(play, fps=FPS, segs=segs, line_starts={"L2": 60.0}, removed_lines={"L3"})
+    new, _ = RT.retime_play(play, fps=FPS, segs=segs, line_starts={"L2": 60.0}, removed_lines={"L3"},
+                            clip_inout=lambda sh: (10.0, 12.0))
+    sh = new["parts"][0]["shots"][1]
+    assert (sh["start_s"], sh["in_s"], sh["out_s"]) == (2.0, 10.25, 12.0)
+
+
 def test_a_line_left_in_a_trimmed_span_is_refused():
     segs = RT.time_map(_layers(), _v1(("A", 0, 12, 24), ("B", 12, 48, 24), ("C", 60, 48, 24)))
     play = _play()

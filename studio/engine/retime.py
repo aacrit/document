@@ -107,8 +107,9 @@ def _sec(f: float, fps: float) -> float:
 
 
 def retime_play(play: dict, *, fps: float, segs: list[Seg], line_starts: dict[str, float],
-                removed_lines: set[str] | None = None) -> tuple[dict, list[dict]]:
-    """The screenplay as the edited timeline plays it, and what changed (one record a change)."""
+                removed_lines: set[str] | None = None, clip_inout=None) -> tuple[dict, list[dict]]:
+    """The screenplay as the edited timeline plays it, and what changed (one record a change). ``clip_inout(shot)``
+    gives a clip's (in_s, out_s) when the screenplay leaves them to its ledger, as build_plan derives them."""
     play = copy.deepcopy(play)
     removed_lines = set(removed_lines or ())
     by = {s.shot: s for s in segs}
@@ -116,21 +117,30 @@ def retime_play(play: dict, *, fps: float, segs: list[Seg], line_starts: dict[st
     for part in play["parts"]:
         keep = []
         for sh in part.get("shots", []):
-            s = by.get(sh["id"])
-            if s is None:
+            if sh["id"] not in by:
                 log.append({"what": "shot removed", "shot": sh["id"]})
                 continue
-            f0 = round(float(sh["start_s"]) * fps)
-            head = s.old - f0                           # frames trimmed from (or, negative, added to) its head
-            new = {"start_s": _sec(s.new, fps)}
-            if sh["kind"] == "archive_video" and "in_s" in sh:
+            if sh["kind"] == "archive_video" and ("in_s" not in sh or "out_s" not in sh):
+                _need(clip_inout is not None, f"clip {sh['id']} takes its in and out points from its ledger: "
+                                              "retime needs the film's ledgers")
+                sh["in_s"], sh["out_s"] = clip_inout(sh)
+            # the screenplay's own start and end (a dissolve overlaps them with the next shot's run) through the map
+            t0 = float(sh["start_s"]) * fps
+            dur = (float(sh["out_s"]) - float(sh["in_s"])) if sh["kind"] == "archive_video" else float(sh["dur_s"])
+            t1 = t0 + dur * fps
+            a, b = map_frame(segs, t0, side="in"), map_frame(segs, t1, side="out")
+            _need(a is not None and b is not None and b > a, f"shot {sh['id']} has nothing left on the timeline")
+            first = next((max(float(x.old), t0) for x in segs if x.old + x.n > t0), t0)
+            head = first - t0                           # frames trimmed from its head
+            new = {"start_s": _sec(a, fps)}
+            if sh["kind"] == "archive_video":
                 new["in_s"] = round(float(sh["in_s"]) + head / fps, 4)
-                new["out_s"] = round(new["in_s"] + s.n / fps, 4)
+                new["out_s"] = round(new["in_s"] + (b - a) / fps, 4)
             else:
-                new["dur_s"] = round(s.n / fps, 4)
+                new["dur_s"] = _sec(b - a, fps)
             changed = {k: (sh.get(k), v) for k, v in new.items() if sh.get(k) is None or abs(float(sh[k]) - v) > 1e-4}
             if changed:
-                log.append({"what": "shot re-timed", "shot": sh["id"], "head_frames": head, **{k: v for k, v in changed.items()}})
+                log.append({"what": "shot re-timed", "shot": sh["id"], "head_frames": head, **changed})
             sh.update(new)
             keep.append(sh)
         part["shots"] = keep
@@ -321,7 +331,19 @@ def retime(film: Path, route: Path, edits: dict) -> dict:
         line_starts[lid] = frames + off / sr * fps
     src = route / "screenplay.fitted.json"
     play = json.loads((src if src.is_file() else film / "screenplay.json").read_text(encoding="utf-8"))
-    new, log = retime_play(play, fps=fps, segs=segs, line_starts=line_starts, removed_lines=removed)
+    assets = None
+
+    def clip_inout(sh):                                 # as build_plan (and fit_voices) derive them
+        nonlocal assets
+        from studio.engine import render as R
+        if assets is None:
+            assets = R.load_ledgers(film, play)
+        item = assets.get(sh.get("asset"), {})
+        in_s = float(sh.get("in_s", item.get("in_s", 0.0)))
+        return in_s, float(sh.get("out_s", item.get("out_s", in_s + float(sh.get("dur_s", 0.0)))))
+
+    new, log = retime_play(play, fps=fps, segs=segs, line_starts=line_starts, removed_lines=removed,
+                           clip_inout=clip_inout)
     for k, c in enumerate(new.get("music", [])):
         if c.get("take") and c.get("wav"):
             new["music"][k] = retime_take(c, segs, fps, route / "retime")
