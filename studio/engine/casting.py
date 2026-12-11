@@ -11,7 +11,8 @@ English, register) and a fixed seed, never from any real person's audio. ``casti
   - gender: the voice presents the person's gender, and the person's gender is the cast's (a woman's words are read by
     a woman's voice);
   - one voice per person: within a film, two speakers never share a voice; across the registry a voice belongs to one
-    person; and a speaker's lines in a film all carry one ``read_by``.
+    person, and so does the synthetic reference a voice is carried from (``reference_sha256``: two people on the same
+    reference are the same voice, whatever their ids say); and a speaker's lines in a film all carry one ``read_by``.
 
 ``voices_credit`` writes the end credits' Voices list, Burns-style: each person read, and "AI voice; no recording of
 <name> was used.", except a speaker whose own recording the film plays (A56 refined), who is credited "AI voice." and
@@ -85,6 +86,17 @@ def problems(play: dict, registry: dict) -> list[dict]:
         if not isinstance(v, dict) or not v.get("id"):
             continue
         owners.setdefault(v["id"], []).append(key)
+    refs = {}
+    for key, p in (registry.get("people") or {}).items():
+        if (p.get("voice") or {}).get("status") == "recast-pending":
+            continue                       # a voice ruled for recast reads no line (checked below) and owns no reference yet
+        r = (p.get("voice") or {}).get("reference_sha256")
+        if r:
+            refs.setdefault(r, []).append(key)
+    for r, ks in refs.items():
+        if len(ks) > 1:
+            out.append({"unit": "registry", "problem": f"reference {r} carries {len(ks)} people ({', '.join(sorted(ks))}): "
+                                                       "one synthetic reference is one voice, and belongs to one person"})
     for vid, ks in owners.items():
         if len(ks) > 1:
             out.append({"unit": "registry", "problem": f"voice {vid} is cast for {len(ks)} people ({', '.join(sorted(ks))}); "
@@ -99,6 +111,10 @@ def problems(play: dict, registry: dict) -> list[dict]:
         v = p.get("voice") if isinstance(p.get("voice"), dict) else None
         if not v or not v.get("id") or not v.get("engine"):
             out.append({"unit": ln.get("id"), "problem": f"{key} has no voice in the registry"})
+            continue
+        if v.get("status") == "recast-pending":
+            out.append({"unit": ln.get("id"), "problem": f"{key}'s voice is ruled for recast (status recast-pending) and "
+                                                         "reads nothing until it is recast"})
             continue
         g_cast, g_person, g_voice = (speakers.get(sp) or {}).get("gender"), p.get("gender"), v.get("presents")
         if g_cast in GENDERS and g_person != g_cast:
