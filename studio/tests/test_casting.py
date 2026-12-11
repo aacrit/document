@@ -71,6 +71,21 @@ def test_one_voice_belongs_to_one_person():
     assert any(p["unit"] == "registry" and "one voice belongs to one person" in p["problem"] for p in probs)
 
 
+def test_one_synthetic_reference_belongs_to_one_person_across_films():
+    a = _person("Renuka Ray", "f", {"film-a": "sp-1"}, "q-ray")
+    b = _person("K. C. Neogy", "m", {"film-x": "sp-2"}, "q-neogy")
+    a["voice"]["reference_sha256"] = b["voice"]["reference_sha256"] = "abc123"
+    probs = CA.problems(_play(LINES[:1]), _reg(ray=a, neogy=b))
+    assert any(p["unit"] == "registry" and "reference abc123" in p["problem"] for p in probs)
+
+
+def test_a_voice_ruled_for_recast_reads_nothing():
+    reg = _reg(ray=_person("Renuka Ray", "f", {"film-a": "sp-1"}, "q-ray"), neogy=REG["people"]["neogy"])
+    reg["people"]["ray"]["voice"]["status"] = "recast-pending"
+    probs = CA.problems(_play(LINES), reg)
+    assert {p["unit"] for p in probs} == {"T1", "T3"} and all("recast" in p["problem"] for p in probs)
+
+
 def test_a_speaker_keeps_one_read_by_in_a_film():
     lines = LINES + [{"id": "T5", "kind": "testimony", "speaker": "sp-1", "read_by": "v-07"}]
     probs = CA.problems(_play(lines), REG)
@@ -100,6 +115,9 @@ def test_the_house_registry_is_one_voice_per_person_and_gendered():
     people = reg.get("people") or {}
     ids = [p["voice"]["id"] for p in people.values()]
     assert len(ids) == len(set(ids)), "a voice is cast for two people"
+    refs = [p["voice"]["reference_sha256"] for p in people.values()
+            if p["voice"].get("reference_sha256") and p["voice"].get("status") != "recast-pending"]
+    assert len(refs) == len(set(refs)), "a synthetic reference carries two people"
     for key, p in people.items():
         assert p["gender"] in CA.GENDERS, key
         assert p["voice"]["presents"] == p["gender"], key

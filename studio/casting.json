@@ -35,23 +35,14 @@
    "voice": {
     "id": "qwen3-tts:reginald-sorensen:20724",
     "engine": "qwen3-tts",
-    "model": "hexgrad/Kokoro-82M speaks a reference paragraph in a regional-English voice or fixed blend (synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
+    "model": "ai4bharat/indic-parler-tts speaks a reference paragraph from a written description (Indian English, synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
     "licence": "Apache-2.0",
     "presents": "m",
     "reference_audio": "synthetic",
     "seed": 20724,
-    "accent_reference": "br-m_bm_lewis0.8_am_onyx_+0.wav",
     "description": "A man in his mid fifties, speaking with a natural southern English, educated accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: a Labour backbencher putting a pointed question to a minister. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
     "status": "cast",
-    "reference_sha256": "e4781a52398bc258",
-    "measured": {
-     "mos": 4.448,
-     "accent_class": "england",
-     "accent_posterior": 0.999,
-     "words_pass_rate": 1.0,
-     "f0_median_hz": 100.3,
-     "why": "MOS 4.448, england accent posterior 1.0, words 100% of 2 lines pass"
-    }
+    "reference_sha256": "a6378e2a5127e607"
    }
   },
   "arthur-henderson": {
@@ -117,7 +108,7 @@
      "accent_posterior": 0.0,
      "words_pass_rate": 1.0,
      "f0_median_hz": 85.1,
-     "why": "no candidate renders a natural Gujarati-inflected Indian English accent; the nearest natural neutral is cast; MOS 4.459, indian accent posterior 0.0, words 100% of 1 lines pass"
+     "why": "MOS 4.482, indian accent posterior 1.0, words 100% of 1 lines pass; qwen-clone chosen so every same-gender pair in the film is under GE2E 0.85"
     }
    }
   },
@@ -204,21 +195,21 @@
    "voice": {
     "id": "qwen3-tts:baldev-singh:10295",
     "engine": "qwen3-tts",
-    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "model": "ai4bharat/indic-parler-tts speaks a reference paragraph from a written description (Indian English, synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
     "licence": "Apache-2.0",
     "presents": "m",
     "reference_audio": "synthetic",
     "seed": 10295,
     "description": "A man in his mid forties, speaking English with a natural, unexaggerated Punjabi-inflected Indian English accent, as an educated person from Punjab (Sikh) of the 1940s would; fluent and native-sounding, never a caricature. A natural, resonant speaking voice. Register: a Sikh minister's sober public statement. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
     "status": "cast",
-    "reference_sha256": "76a63c31ec996ce0",
+    "reference_sha256": "cf2ce16cc0e48abb",
     "measured": {
-     "mos": 4.383,
+     "mos": 4.442,
      "accent_class": "indian",
-     "accent_posterior": 0.0,
+     "accent_posterior": 1.0,
      "words_pass_rate": 1.0,
-     "f0_median_hz": 87.9,
-     "why": "no candidate renders a natural Punjabi-inflected Indian English accent; the nearest natural neutral is cast; MOS 4.383, indian accent posterior 0.0, words 100% of 2 lines pass"
+     "f0_median_hz": 118.6,
+     "why": "CoS 2026-12-11: Indian Assembly member keeps an Indian voice; distinctness 0.85 within 3 minutes, else up to 0.90 (logged)"
     }
    }
   },
@@ -251,7 +242,7 @@
      "accent_posterior": 0.0,
      "words_pass_rate": 1.0,
      "f0_median_hz": 149.4,
-     "why": "no candidate renders a natural Punjabi-inflected Indian English accent; the nearest natural neutral is cast; MOS 4.478, indian accent posterior 0.0, words 100% of 1 lines pass"
+     "why": "MOS 4.465, indian accent posterior 0.93, words 100% of 1 lines pass; qwen-ikb chosen so every same-gender pair in the film is under GE2E 0.85; qwen-clone2 chosen so every same-gender pair in the film is under GE2E 0.85"
     }
    }
   },
@@ -270,23 +261,14 @@
    "voice": {
     "id": "qwen3-tts:radcliffe:86331",
     "engine": "qwen3-tts",
-    "model": "hexgrad/Kokoro-82M speaks a reference paragraph in a regional-English voice or fixed blend (synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
+    "model": "ai4bharat/indic-parler-tts speaks a reference paragraph from a written description (Indian English, synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
     "licence": "Apache-2.0",
     "presents": "m",
     "reference_audio": "synthetic",
     "seed": 86331,
-    "accent_reference": "br-m_bm_daniel0.8_am_adam_+0.wav",
     "description": "A man in his late forties, speaking with a natural precise educated English, a barrister accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: a judge's dry, measured written award. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
     "status": "cast",
-    "reference_sha256": "816e92f8876741ad",
-    "measured": {
-     "mos": 4.401,
-     "accent_class": "england",
-     "accent_posterior": 1.0,
-     "words_pass_rate": 1.0,
-     "f0_median_hz": 115.3,
-     "why": "MOS 4.401, england accent posterior 1.0, words 100% of 1 lines pass"
-    }
+    "reference_sha256": "2896f057b8aecdef"
    }
   },
   "jinnah": {
@@ -304,21 +286,21 @@
    "voice": {
     "id": "qwen3-tts:jinnah:53858",
     "engine": "qwen3-tts",
-    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "model": "ai4bharat/indic-parler-tts speaks a reference paragraph from a written description (Indian English, synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
     "licence": "Apache-2.0",
     "presents": "m",
     "reference_audio": "synthetic",
     "seed": 53858,
     "description": "A man in his early seventies, speaking English with a natural, unexaggerated anglicised South Asian English of a London-trained barrister accent, as an educated person from Karachi / Bombay of the 1940s would; fluent and native-sounding, never a caricature. An older, slightly thinner but clear speaking voice. Register: an elderly statesman's crisp, deliberate address. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
     "status": "cast",
-    "reference_sha256": "2abf093b1bdc7f26",
+    "reference_sha256": "84dac584ee8958d3",
     "measured": {
-     "mos": 4.479,
+     "mos": 4.424,
      "accent_class": "indian",
-     "accent_posterior": 0.0,
+     "accent_posterior": 0.988,
      "words_pass_rate": 1.0,
-     "f0_median_hz": 108.6,
-     "why": "no candidate renders a natural anglicised South Asian English of a London-trained barrister accent; the nearest natural neutral is cast; MOS 4.479, indian accent posterior 0.0, words 100% of 2 lines pass"
+     "f0_median_hz": 126.1,
+     "why": "MOS 4.471, indian accent posterior 0.55, words 100% of 2 lines pass; qwen-clone chosen so every same-gender pair in the film is under GE2E 0.85; qwen-ika chosen so every same-gender pair in the film is under GE2E 0.85"
     }
    }
   },
@@ -338,23 +320,14 @@
    "voice": {
     "id": "qwen3-tts:nehru:99549",
     "engine": "qwen3-tts",
-    "model": "hexgrad/Kokoro-82M speaks a reference paragraph in a regional-English voice or fixed blend (synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
+    "model": "ai4bharat/indic-parler-tts speaks a reference paragraph from a written description (Indian English, synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
     "licence": "Apache-2.0",
     "presents": "m",
     "reference_audio": "synthetic",
     "seed": 99549,
-    "accent_reference": "in-m_hm_omega0.3_hm_psi_+2.0.wav",
     "description": "A man in his late fifties, speaking English with a natural, unexaggerated cultured, anglicised North Indian English accent, as an educated person from Allahabad of the 1940s would; fluent and native-sounding, never a caricature. A natural, resonant speaking voice. Register: a prime minister's reflective address to an assembly. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
     "status": "cast",
-    "reference_sha256": "5d5f1edad91614df",
-    "measured": {
-     "mos": 4.394,
-     "accent_class": "indian",
-     "accent_posterior": 0.995,
-     "words_pass_rate": 1.0,
-     "f0_median_hz": 144.0,
-     "why": "MOS 4.394, indian accent posterior 1.0, words 100% of 4 lines pass"
-    }
+    "reference_sha256": "f4d2e017c878dbdb"
    }
   },
   "evan-jenkins": {
@@ -372,23 +345,14 @@
    "voice": {
     "id": "qwen3-tts:evan-jenkins:89170",
     "engine": "qwen3-tts",
-    "model": "hexgrad/Kokoro-82M speaks a reference paragraph in a regional-English voice or fixed blend (synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
+    "model": "ai4bharat/indic-parler-tts speaks a reference paragraph from a written description (Indian English, synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
     "licence": "Apache-2.0",
     "presents": "m",
     "reference_audio": "synthetic",
     "seed": 89170,
-    "accent_reference": "br-m_bm_daniel_-1.wav",
     "description": "A man in his early fifties, speaking with a natural educated English, a senior civil servant accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: a provincial governor's terse official report. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
     "status": "cast",
-    "reference_sha256": "0c38b720e569ddeb",
-    "measured": {
-     "mos": 4.421,
-     "accent_class": "england",
-     "accent_posterior": 0.756,
-     "words_pass_rate": 1.0,
-     "f0_median_hz": 110.1,
-     "why": "MOS 4.421, england accent posterior 0.76, words 100% of 1 lines pass"
-    }
+    "reference_sha256": "86b21a69052780ba"
    }
   },
   "renuka-ray": {
@@ -421,7 +385,7 @@
      "accent_posterior": 0.0,
      "words_pass_rate": 1.0,
      "f0_median_hz": 188.1,
-     "why": "no candidate renders a natural Bengali-inflected Indian English accent; the nearest natural neutral is cast; MOS 4.424, indian accent posterior 0.0, words 100% of 2 lines pass"
+     "why": "words passed on 50% of its lines; the rest are retaken in the release pass; MOS 4.476, indian accent posterior 1.0, words 50% of 2 lines pass; qwen-kclone chosen so every same-gender pair in the film is under GE2E 0.85"
     }
    }
   },
@@ -474,22 +438,21 @@
    "voice": {
     "id": "qwen3-tts:sucheta-kripalani:55201",
     "engine": "qwen3-tts",
-    "model": "hexgrad/Kokoro-82M speaks a reference paragraph in a regional-English voice or fixed blend (synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
+    "model": "ai4bharat/indic-parler-tts speaks a reference paragraph from a written description (Indian English, synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
     "licence": "Apache-2.0",
     "presents": "f",
     "reference_audio": "synthetic",
     "seed": 55201,
-    "accent_reference": "af_jessica.wav",
     "description": "A woman in her late thirties, speaking English with a natural, unexaggerated North Indian English accent, as an educated person from Punjab / United Provinces of the 1940s would; fluent and native-sounding, never a caricature. A warm, natural speaking voice. Register: an assembly member describing relief work, earnest and compassionate. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
     "status": "cast",
-    "reference_sha256": "9d9f28f40d8cfb30",
+    "reference_sha256": "619fbb1532847ef6",
     "measured": {
-     "mos": 4.409,
+     "mos": 4.476,
      "accent_class": "indian",
-     "accent_posterior": 0.0,
+     "accent_posterior": 1.0,
      "words_pass_rate": 1.0,
-     "f0_median_hz": 207.0,
-     "why": "no candidate renders a natural North Indian English accent; the nearest natural neutral is cast; MOS 4.439, indian accent posterior 0.0, words 100% of 1 lines pass; qwen-kclone chosen so every same-gender pair in the film is under GE2E 0.85"
+     "f0_median_hz": 199.3,
+     "why": "MOS 4.476, indian accent posterior 1.0, words 100% of 1 lines pass"
     }
    }
   },
@@ -522,7 +485,7 @@
      "accent_posterior": 0.0,
      "words_pass_rate": 1.0,
      "f0_median_hz": 116.0,
-     "why": "no candidate renders a natural Bengali-inflected Indian English accent; the nearest natural neutral is cast; MOS 4.372, indian accent posterior 0.0, words 100% of 3 lines pass"
+     "why": "MOS 4.47, indian accent posterior 1.0, words 100% of 3 lines pass; qwen-clone chosen so every same-gender pair in the film is under GE2E 0.85"
     }
    }
   },
@@ -541,21 +504,21 @@
    "voice": {
     "id": "qwen3-tts:k-c-neogy:94094",
     "engine": "qwen3-tts",
-    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "model": "ai4bharat/indic-parler-tts speaks a reference paragraph from a written description (Indian English, synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
     "licence": "Apache-2.0",
     "presents": "m",
     "reference_audio": "synthetic",
     "seed": 94094,
     "description": "A man in his early sixties, speaking English with a natural, unexaggerated Bengali-inflected Indian English accent, as an educated person from Bengal of the 1940s would; fluent and native-sounding, never a caricature. A natural, resonant speaking voice. Register: a minister's guarded, measured answer. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
     "status": "cast",
-    "reference_sha256": "2fa4bd7dca0e1dc0",
+    "reference_sha256": "0629a179e9960056",
     "measured": {
-     "mos": 4.405,
+     "mos": 4.446,
      "accent_class": "indian",
-     "accent_posterior": 0.0,
+     "accent_posterior": 0.519,
      "words_pass_rate": 1.0,
-     "f0_median_hz": 116.3,
-     "why": "no candidate renders a natural Bengali-inflected Indian English accent; the nearest natural neutral is cast; MOS 4.424, indian accent posterior 0.0, words 100% of 3 lines pass; qwen-clone chosen so every same-gender pair in the film is under GE2E 0.85"
+     "f0_median_hz": 132.7,
+     "why": "CoS 2026-12-11: Indian Assembly member keeps an Indian voice; distinctness 0.85 within 3 minutes, else up to 0.90 (logged)"
     }
    }
   },
@@ -572,23 +535,23 @@
     "partition-of-india": "sp-aizaz-rasul"
    },
    "voice": {
-    "id": "qwen3-tts:aizaz-rasul:45137",
+    "id": "qwen3-tts:aizaz-rasul:29299",
     "engine": "qwen3-tts",
-    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description and a written timbre (seed + 15838); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
     "licence": "Apache-2.0",
     "presents": "f",
     "reference_audio": "synthetic",
-    "seed": 45137,
+    "seed": 29299,
     "description": "A woman in her early forties, speaking English with a natural, unexaggerated refined Urdu-inflected North Indian English accent, as an educated person from Lahore / United Provinces of the 1940s would; fluent and native-sounding, never a caricature. A warm, natural speaking voice. Register: an assembly member's composed, pointed speech. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
     "status": "cast",
-    "reference_sha256": "a64119b789b16daa",
+    "reference_sha256": "70b04ed22b39db6d",
     "measured": {
-     "mos": 4.424,
+     "mos": 4.403,
      "accent_class": "indian",
      "accent_posterior": 0.0,
      "words_pass_rate": 1.0,
-     "f0_median_hz": 205.7,
-     "why": "no candidate renders a natural refined Urdu-inflected North Indian English accent; the nearest natural neutral is cast; MOS 4.424, indian accent posterior 0.0, words 100% of 2 lines pass"
+     "f0_median_hz": 207.2,
+     "why": "MOS 4.479, indian accent posterior 1.0, words 100% of 2 lines pass; qwen-ika chosen so every same-gender pair in the film is under GE2E 0.85; qwen-clone chosen so every same-gender pair in the film is under GE2E 0.85"
     }
    }
   },
@@ -607,22 +570,21 @@
    "voice": {
     "id": "qwen3-tts:fatima-jinnah:39141",
     "engine": "qwen3-tts",
-    "model": "hexgrad/Kokoro-82M speaks a reference paragraph in a regional-English voice or fixed blend (synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
+    "model": "ai4bharat/indic-parler-tts speaks a reference paragraph from a written description (Indian English, synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
     "licence": "Apache-2.0",
     "presents": "f",
     "reference_audio": "synthetic",
     "seed": 39141,
-    "accent_reference": "af_kore.wav",
     "description": "A woman in her mid fifties, speaking English with a natural, unexaggerated Urdu- and Gujarati-inflected Pakistani English accent, as an educated person from Karachi of the 1940s would; fluent and native-sounding, never a caricature. A warm, natural speaking voice. Register: a public speech to women, dignified and resolute. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
     "status": "cast",
-    "reference_sha256": "6121c4894c5b96d3",
+    "reference_sha256": "678e95a369561f68",
     "measured": {
-     "mos": 4.446,
+     "mos": 4.478,
      "accent_class": "indian",
-     "accent_posterior": 0.0,
+     "accent_posterior": 0.998,
      "words_pass_rate": 1.0,
-     "f0_median_hz": 147.8,
-     "why": "no candidate renders a natural Urdu- and Gujarati-inflected Pakistani English accent; the nearest natural neutral is cast; MOS 4.407, indian accent posterior 0.0, words 100% of 1 lines pass; qwen-kclone chosen so every same-gender pair in the film is under GE2E 0.85"
+     "f0_median_hz": 172.6,
+     "why": "MOS 4.478, indian accent posterior 1.0, words 100% of 1 lines pass; qwen-kclone chosen so every same-gender pair in the film is under GE2E 0.85; qwen-ika chosen so every same-gender pair in the film is under GE2E 0.85"
     }
    }
   },
@@ -639,23 +601,23 @@
     "partition-of-india": "sp-khosla"
    },
    "voice": {
-    "id": "qwen3-tts:g-d-khosla:11201",
+    "id": "qwen3-tts:g-d-khosla:3282",
     "engine": "qwen3-tts",
-    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed + 7919); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
     "licence": "Apache-2.0",
     "presents": "m",
     "reference_audio": "synthetic",
-    "seed": 11201,
+    "seed": 3282,
     "description": "A man in his late forties, speaking English with a natural, unexaggerated Punjabi-inflected Indian English accent, as an educated person from Punjab of the 1940s would; fluent and native-sounding, never a caricature. A natural, resonant speaking voice. Register: a judge's formal written estimate. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
     "status": "cast",
-    "reference_sha256": "46c9ecc44a0648b4",
+    "reference_sha256": "06059c404ea5780e",
     "measured": {
-     "mos": 4.399,
+     "mos": 4.397,
      "accent_class": "indian",
      "accent_posterior": 0.0,
      "words_pass_rate": 1.0,
-     "f0_median_hz": 164.5,
-     "why": "no candidate renders a natural Punjabi-inflected Indian English accent; the nearest natural neutral is cast; MOS 4.399, indian accent posterior 0.0, words 100% of 1 lines pass"
+     "f0_median_hz": 164.0,
+     "why": "MOS 4.473, indian accent posterior 1.0, words 100% of 1 lines pass; qwen-clone chosen so every same-gender pair in the film is under GE2E 0.85"
     }
    }
   },
@@ -688,7 +650,7 @@
      "accent_posterior": 0.0,
      "words_pass_rate": 1.0,
      "f0_median_hz": 132.1,
-     "why": "no candidate renders a natural Hindi-inflected North Indian English accent; the nearest natural neutral is cast; MOS 4.416, indian accent posterior 0.0, words 100% of 1 lines pass"
+     "why": "MOS 4.477, indian accent posterior 1.0, words 100% of 1 lines pass; qwen-clone chosen so every same-gender pair in the film is under GE2E 0.85"
     }
    }
   },
@@ -741,21 +703,21 @@
    "voice": {
     "id": "qwen3-tts:rohini-kumar-chaudhuri:69704",
     "engine": "qwen3-tts",
-    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "model": "ai4bharat/indic-parler-tts speaks a reference paragraph from a written description (Indian English, synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
     "licence": "Apache-2.0",
     "presents": "m",
     "reference_audio": "synthetic",
     "seed": 69704,
     "description": "A man in his early sixties, speaking English with a natural, unexaggerated Assamese-inflected Indian English accent, as an educated person from Assam of the 1940s would; fluent and native-sounding, never a caricature. A natural, resonant speaking voice. Register: an older member's sharp interjection. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
     "status": "cast",
-    "reference_sha256": "78ed2f725a662ce5",
+    "reference_sha256": "0ac44b4cbdce1bd3",
     "measured": {
-     "mos": 4.504,
+     "mos": 4.479,
      "accent_class": "indian",
-     "accent_posterior": 0.0,
+     "accent_posterior": 1.0,
      "words_pass_rate": 1.0,
-     "f0_median_hz": 156.5,
-     "why": "no candidate renders a natural Assamese-inflected Indian English accent; the nearest natural neutral is cast; MOS 4.504, indian accent posterior 0.0, words 100% of 1 lines pass"
+     "f0_median_hz": 120.3,
+     "why": "NFA v2 recast 2026-12-10: unique dry reference; accent yes; nearest n-gopalaswami-ayyangar 0.834"
     }
    }
   },
@@ -775,21 +737,21 @@
    "voice": {
     "id": "qwen3-tts:an-honourable-member:32033",
     "engine": "qwen3-tts",
-    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "model": "ai4bharat/indic-parler-tts speaks a reference paragraph from a written description (Indian English, synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
     "licence": "Apache-2.0",
     "presents": "m",
     "reference_audio": "synthetic",
     "seed": 32033,
     "description": "A man middle-aged, speaking English with a natural, unexaggerated Indian English accent, as an educated person of the 1940s would; fluent and native-sounding, never a caricature. A natural, resonant speaking voice. Register: a brief interjection from the floor. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
     "status": "cast",
-    "reference_sha256": "eb290267f7bd526b",
+    "reference_sha256": "d61a3f73da837adf",
     "measured": {
-     "mos": 4.292,
+     "mos": 4.479,
      "accent_class": "indian",
-     "accent_posterior": 0.0,
+     "accent_posterior": 0.851,
      "words_pass_rate": 1.0,
-     "f0_median_hz": 126.4,
-     "why": "no candidate renders a natural Indian English accent; the nearest natural neutral is cast; MOS 4.292, indian accent posterior 0.0, words 100% of 1 lines pass"
+     "f0_median_hz": 213.5,
+     "why": "CoS 2026-12-11: Indian Assembly member keeps an Indian voice; distinctness 0.85 within 3 minutes, else up to 0.90 (logged)"
     }
    }
   },
@@ -822,8 +784,8 @@
      "accent_class": "indian",
      "accent_posterior": 0.0,
      "words_pass_rate": 1.0,
-     "f0_median_hz": 174.6,
-     "why": "no candidate renders a natural Bengali-inflected Indian English accent; the nearest natural neutral is cast; MOS 4.422, indian accent posterior 0.0, words 100% of 1 lines pass; qwen-kclone chosen so every same-gender pair in the film is under GE2E 0.85"
+     "f0_median_hz": 174.5,
+     "why": "MOS 4.481, indian accent posterior 1.0, words 100% of 1 lines pass; qwen-kclone chosen so every same-gender pair in the film is under GE2E 0.85"
     }
    }
   },
@@ -842,22 +804,21 @@
    "voice": {
     "id": "qwen3-tts:ammu-swaminadhan:15927",
     "engine": "qwen3-tts",
-    "model": "hexgrad/Kokoro-82M speaks a reference paragraph in a regional-English voice or fixed blend (synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
+    "model": "ai4bharat/indic-parler-tts speaks a reference paragraph from a written description (Indian English, synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
     "licence": "Apache-2.0",
     "presents": "f",
     "reference_audio": "synthetic",
     "seed": 15927,
-    "accent_reference": "af_nicole.wav",
     "description": "A woman in her mid fifties, speaking English with a natural, unexaggerated Malayali-inflected South Indian English accent, as an educated person from Kerala (Madras) of the 1940s would; fluent and native-sounding, never a caricature. A warm, natural speaking voice. Register: a senior member's firm, practical speech. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
     "status": "cast",
-    "reference_sha256": "6144a55a80086dc1",
+    "reference_sha256": "18325cfd9b86e7b5",
     "measured": {
-     "mos": 4.407,
+     "mos": 4.478,
      "accent_class": "indian",
-     "accent_posterior": 0.0,
+     "accent_posterior": 0.87,
      "words_pass_rate": 1.0,
-     "f0_median_hz": 140.2,
-     "why": "no candidate renders a natural Malayali-inflected South Indian English accent; the nearest natural neutral is cast; MOS 4.412, indian accent posterior 0.0, words 100% of 1 lines pass; qwen-kclone chosen so every same-gender pair in the film is under GE2E 0.85"
+     "f0_median_hz": 258.0,
+     "why": "MOS 4.478, indian accent posterior 0.87, words 100% of 1 lines pass"
     }
    }
   },
@@ -876,23 +837,14 @@
    "voice": {
     "id": "qwen3-tts:n-gopalaswami-ayyangar:69117",
     "engine": "qwen3-tts",
-    "model": "hexgrad/Kokoro-82M speaks a reference paragraph in a regional-English voice or fixed blend (synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
+    "model": "ai4bharat/indic-parler-tts speaks a reference paragraph from a written description (Indian English, synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
     "licence": "Apache-2.0",
     "presents": "m",
     "reference_audio": "synthetic",
     "seed": 69117,
-    "accent_reference": "in-m_hm_omega0.3_hm_psi.wav",
     "description": "A man in his late sixties, speaking English with a natural, unexaggerated Tamil-inflected South Indian English accent, as an educated person from Madras (Tamil) of the 1940s would; fluent and native-sounding, never a caricature. A natural, resonant speaking voice. Register: an elderly minister in charge of a bill, formal and patient. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
     "status": "cast",
-    "reference_sha256": "abbcfe96c302539a",
-    "measured": {
-     "mos": 4.455,
-     "accent_class": "indian",
-     "accent_posterior": 0.861,
-     "words_pass_rate": 1.0,
-     "f0_median_hz": 124.5,
-     "why": "MOS 4.455, indian accent posterior 0.86, words 100% of 8 lines pass"
-    }
+    "reference_sha256": "eaeec708a4f1f8d3"
    }
   },
   "thakur-das-bhargava": {
@@ -924,7 +876,7 @@
      "accent_posterior": 0.0,
      "words_pass_rate": 1.0,
      "f0_median_hz": 124.4,
-     "why": "no candidate renders a natural Punjabi-inflected North Indian English accent; the nearest natural neutral is cast; MOS 4.447, indian accent posterior 0.0, words 100% of 4 lines pass"
+     "why": "MOS 4.467, indian accent posterior 0.95, words 100% of 4 lines pass; qwen-clone2 chosen so every same-gender pair in the film is under GE2E 0.85; qwen-ika chosen so every same-gender pair in the film is under GE2E 0.85; qwen-ikb chosen so every same-gender pair in the film is under GE2E 0.85; qwen-clone2 chosen so every same-gender pair in the film is under GE2E 0.85"
     }
    }
   },
@@ -942,23 +894,23 @@
     "partition-of-india": "sp-some-honourable-members"
    },
    "voice": {
-    "id": "qwen3-tts:some-honourable-members:69444",
+    "id": "qwen3-tts:some-honourable-members:61525",
     "engine": "qwen3-tts",
-    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed + 7919); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "model": "ai4bharat/indic-parler-tts speaks a reference paragraph from a written description (Indian English, synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
     "licence": "Apache-2.0",
     "presents": "m",
     "reference_audio": "synthetic",
-    "seed": 69444,
+    "seed": 61525,
     "description": "A man middle-aged, speaking English with a natural, unexaggerated Indian English accent, as an educated person of the 1940s would; fluent and native-sounding, never a caricature. A natural, resonant speaking voice. Register: a short call from the benches. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
     "status": "cast",
-    "reference_sha256": "f17a5e8aec721b97",
+    "reference_sha256": "2ec732b21a3c3665",
     "measured": {
-     "mos": 4.426,
+     "mos": 4.436,
      "accent_class": "indian",
-     "accent_posterior": 0.0,
+     "accent_posterior": 1.0,
      "words_pass_rate": 1.0,
-     "f0_median_hz": 114.3,
-     "why": "no candidate renders a natural Indian English accent; the nearest natural neutral is cast; MOS 4.426, indian accent posterior 0.0, words 100% of 1 lines pass"
+     "f0_median_hz": 111.1,
+     "why": "MOS 4.436, indian accent posterior 1.0, words 100% of 1 lines pass"
     }
    }
   },
@@ -1008,23 +960,23 @@
     "partition-of-india": "sp-loy-henderson"
    },
    "voice": {
-    "id": "qwen3-tts:loy-henderson:102984",
+    "id": "qwen3-tts:loy-henderson:95065",
     "engine": "qwen3-tts",
-    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed + 7919); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
     "licence": "Apache-2.0",
     "presents": "m",
     "reference_audio": "synthetic",
-    "seed": 102984,
+    "seed": 95065,
     "description": "A man in his late fifties, speaking with a natural General American, Midwestern accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: an ambassador's sober diplomatic cable. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
     "status": "cast",
-    "reference_sha256": "bf38d3a6611d220a",
+    "reference_sha256": "c1942b708afbba78",
     "measured": {
-     "mos": 4.406,
+     "mos": 4.418,
      "accent_class": "us",
-     "accent_posterior": 0.999,
+     "accent_posterior": 0.994,
      "words_pass_rate": 1.0,
-     "f0_median_hz": 88.1,
-     "why": "MOS 4.418, us accent posterior 0.99, words 100% of 1 lines pass; qwen-clone2 chosen so every same-gender pair in the film is under GE2E 0.85"
+     "f0_median_hz": 115.5,
+     "why": "MOS 4.418, us accent posterior 0.99, words 100% of 1 lines pass"
     }
    }
   },
@@ -1090,7 +1042,7 @@
      "accent_posterior": 0.0,
      "words_pass_rate": 1.0,
      "f0_median_hz": 129.6,
-     "why": "no candidate renders a natural Konkani-inflected South Indian English accent; the nearest natural neutral is cast; MOS 4.441, indian accent posterior 0.0, words 100% of 2 lines pass"
+     "why": "CoS 2026-12-11: inseparable from Ayyangar (back-to-back exchange V:R-AA1..AA6); every Indian option measures 0.93 against him; neutral voice, accent gap"
     }
    }
   },
@@ -1109,21 +1061,21 @@
    "voice": {
     "id": "qwen3-tts:majumdar:36215",
     "engine": "qwen3-tts",
-    "model": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign designs a reference from the description (seed); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that synthetic voice",
+    "model": "ai4bharat/indic-parler-tts speaks a reference paragraph from a written description (Indian English, synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
     "licence": "Apache-2.0",
     "presents": "m",
     "reference_audio": "synthetic",
     "seed": 36215,
     "description": "A man middle-aged, speaking English with a natural, unexaggerated Bengali-inflected Indian English accent, as an educated person from Bengal of the 1950s would; fluent and native-sounding, never a caricature. A natural, resonant speaking voice. Register: a member's follow-up question. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
     "status": "cast",
-    "reference_sha256": "d0eae365bce5102d",
+    "reference_sha256": "8da51a91f49cce58",
     "measured": {
-     "mos": 4.408,
+     "mos": 4.422,
      "accent_class": "indian",
-     "accent_posterior": 0.0,
+     "accent_posterior": 1.0,
      "words_pass_rate": 1.0,
-     "f0_median_hz": 156.6,
-     "why": "no candidate renders a natural Bengali-inflected Indian English accent; the nearest natural neutral is cast; MOS 4.408, indian accent posterior 0.0, words 100% of 1 lines pass"
+     "f0_median_hz": 152.4,
+     "why": "MOS 4.474, indian accent posterior 1.0, words 100% of 1 lines pass; qwen-ikb chosen so every same-gender pair in the film is under GE2E 0.85; qwen-ika chosen so every same-gender pair in the film is under GE2E 0.85; qwen-ikb chosen so every same-gender pair in the film is under GE2E 0.85"
     }
    }
   },
@@ -1175,22 +1127,21 @@
    "voice": {
     "id": "qwen3-tts:l-s-s-omalley:92940",
     "engine": "qwen3-tts",
-    "model": "hexgrad/Kokoro-82M speaks a reference paragraph in a regional-English voice or fixed blend (synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
+    "model": "ai4bharat/indic-parler-tts speaks a reference paragraph from a written description (Indian English, synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
     "licence": "Apache-2.0",
     "presents": "m",
     "reference_audio": "synthetic",
     "seed": 92940,
-    "accent_reference": "br-m_bm_george_+1.wav",
     "description": "A man in his mid thirties, speaking with a natural educated English, Indian Civil Service accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: a gazetteer's dry descriptive prose. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
     "status": "cast",
-    "reference_sha256": "e23f61923b609110",
+    "reference_sha256": "c4872d90e6c699e0",
     "measured": {
-     "mos": 4.447,
+     "mos": 4.412,
      "accent_class": "england",
-     "accent_posterior": 0.999,
+     "accent_posterior": 1.0,
      "words_pass_rate": 1.0,
-     "f0_median_hz": 147.1,
-     "why": "MOS 4.447, england accent posterior 1.0, words 100% of 1 lines pass"
+     "f0_median_hz": 111.8,
+     "why": "NV (dry) 2026-12-09: unique unshifted British reference (br-m_bm_daniel0.8_am_michael), England 1.00, dry 290/495, voice-clean -159"
     }
    }
   },
@@ -1248,18 +1199,9 @@
     "presents": "m",
     "reference_audio": "synthetic",
     "seed": 7462,
-    "accent_reference": "br-m_bm_lewis0.8_am_onyx_+0.wav",
     "description": "A man in his mid seventies, speaking with a natural educated British English, the nearest natural neutral (no natural Yoruba-inflected Nigerian English voice exists in these engines) accent; native-sounding, never a caricature. An older, slightly thinner but clear speaking voice. Register: a pastor and historian's dignified written account. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
     "status": "cast",
-    "reference_sha256": "e4781a52398bc258",
-    "measured": {
-     "mos": 4.476,
-     "accent_class": "england",
-     "accent_posterior": 1.0,
-     "words_pass_rate": 0.0,
-     "f0_median_hz": 91.1,
-     "why": "words passed on 0% of its lines; the rest are retaken in the release pass; MOS 4.476, england accent posterior 1.0, words 0% of 1 lines pass"
-    }
+    "reference_sha256": "e4781a52398bc258"
    }
   },
   "nigeria-medical": {
@@ -1283,18 +1225,9 @@
     "presents": "m",
     "reference_audio": "synthetic",
     "seed": 16017,
-    "accent_reference": "br-m_bm_daniel_-1.wav",
     "description": "A man middle-aged, speaking with a natural educated English, colonial service accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: an annual report's official prose. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
     "status": "cast",
-    "reference_sha256": "0c38b720e569ddeb",
-    "measured": {
-     "mos": 4.436,
-     "accent_class": "england",
-     "accent_posterior": 0.513,
-     "words_pass_rate": 0.5,
-     "f0_median_hz": 113.2,
-     "why": "words passed on 50% of its lines; the rest are retaken in the release pass; MOS 4.436, england accent posterior 0.51, words 50% of 2 lines pass"
-    }
+    "reference_sha256": "0c38b720e569ddeb"
    }
   },
   "karan-singh": {
@@ -1317,18 +1250,9 @@
     "presents": "m",
     "reference_audio": "synthetic",
     "seed": 78748,
-    "accent_reference": "in-m_hm_omega0.3_hm_psi_+2.0.wav",
     "description": "A man in his early forties, speaking English with a natural, unexaggerated refined North Indian English accent, as an educated person from Jammu and Kashmir of the 1970s would; fluent and native-sounding, never a caricature. A natural, resonant speaking voice. Register: a health minister answering in the Rajya Sabha. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
     "status": "cast",
-    "reference_sha256": "5d5f1edad91614df",
-    "measured": {
-     "mos": 4.355,
-     "accent_class": "indian",
-     "accent_posterior": 0.996,
-     "words_pass_rate": 1.0,
-     "f0_median_hz": 140.5,
-     "why": "MOS 4.355, indian accent posterior 1.0, words 100% of 1 lines pass"
-    }
+    "reference_sha256": "5d5f1edad91614df"
    }
   },
   "n-g-goray": {
@@ -1385,18 +1309,9 @@
     "presents": "m",
     "reference_audio": "synthetic",
     "seed": 99987,
-    "accent_reference": "in-m_hm_omega0.3_hm_psi.wav",
     "description": "A man middle-aged, speaking English with a natural, unexaggerated Bengali-inflected Indian English accent, as an educated person of the 1890s would; fluent and native-sounding, never a caricature. A natural, resonant speaking voice. Register: a newspaper's report in official translation. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
     "status": "cast",
-    "reference_sha256": "abbcfe96c302539a",
-    "measured": {
-     "mos": 4.466,
-     "accent_class": "indian",
-     "accent_posterior": 0.992,
-     "words_pass_rate": 1.0,
-     "f0_median_hz": 126.3,
-     "why": "MOS 4.466, indian accent posterior 0.99, words 100% of 1 lines pass"
-    }
+    "reference_sha256": "abbcfe96c302539a"
    }
   },
   "david-ennals": {
@@ -1412,24 +1327,22 @@
     "smallpox-eradication": "sp-ennals"
    },
    "voice": {
-    "id": "qwen3-tts:david-ennals:44653",
-    "engine": "qwen3-tts",
-    "model": "hexgrad/Kokoro-82M speaks a reference paragraph in a regional-English voice or fixed blend (synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
+    "id": "kokoro:david-ennals:44653",
+    "engine": "kokoro",
+    "model": "hexgrad/Kokoro-82M voice as cast earlier (a stock voice or a fixed blend; no reference audio)",
     "licence": "Apache-2.0",
     "presents": "m",
     "reference_audio": "synthetic",
     "seed": 44653,
-    "accent_reference": "br-m_bm_lewis_-1.wav",
-    "description": "A man in his late fifties, speaking with a natural educated southern English accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: a secretary of state's statement to the House. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
+    "description": "A middle-aged man with a British accent speaks in a calm, measured and sincere tone, at a moderate pace, with a slightly low-pitched voice. The recording is of very high quality, with the speaker's voice sounding clear and very close up, with no background noise.",
     "status": "cast",
-    "reference_sha256": "ede5dfe077abcdce",
     "measured": {
-     "mos": 4.331,
+     "mos": 4.407,
      "accent_class": "england",
      "accent_posterior": 1.0,
      "words_pass_rate": 1.0,
-     "f0_median_hz": 84.1,
-     "why": "MOS 4.331, england accent posterior 1.0, words 100% of 1 lines pass"
+     "f0_median_hz": 137.5,
+     "why": "NV (dry): his Kokoro bm_george voice, England 1.00, dry 210/385, voice-clean -104; unique once Endurance is recast"
     }
    }
   },
@@ -1453,18 +1366,9 @@
     "presents": "m",
     "reference_audio": "synthetic",
     "seed": 46997,
-    "accent_reference": "br-m_bm_daniel0.8_am_adam_+0.wav",
     "description": "A man in his early fifties, speaking with a natural educated southern English accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: an opposition front-bencher's measured reply. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
     "status": "cast",
-    "reference_sha256": "816e92f8876741ad",
-    "measured": {
-     "mos": 4.409,
-     "accent_class": "england",
-     "accent_posterior": 1.0,
-     "words_pass_rate": 1.0,
-     "f0_median_hz": 117.3,
-     "why": "MOS 4.409, england accent posterior 1.0, words 100% of 1 lines pass"
-    }
+    "reference_sha256": "816e92f8876741ad"
    }
   },
   "jill-knight": {
@@ -1687,7 +1591,7 @@
     "seed": 34505,
     "accent_reference": "br-m_bm_lewis_-1.wav",
     "description": "A man in his early forties, speaking with a natural Scottish (Clyde) accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: a ship's carpenter's terse diary. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
-    "status": "cast",
+    "status": "recast-pending",
     "reference_sha256": "ede5dfe077abcdce",
     "measured": {
      "mos": 4.418,
@@ -1721,7 +1625,7 @@
     "seed": 95158,
     "accent_reference": "br-m_bm_lewis_+3.wav",
     "description": "A man in his early forties, speaking with a natural New Zealand accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: a ship's captain's vivid diary. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
-    "status": "cast",
+    "status": "recast-pending",
     "reference_sha256": "dfc2b539891aba49",
     "measured": {
      "mos": 4.447,
@@ -1755,7 +1659,7 @@
     "seed": 80924,
     "accent_reference": "br-m_bm_george_+3.wav",
     "description": "A man in his early thirties, speaking with a natural Australian accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: a young photographer's diary. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
-    "status": "cast",
+    "status": "recast-pending",
     "reference_sha256": "ff02bb87eaa2745a",
     "measured": {
      "mos": 4.421,
@@ -1793,7 +1697,7 @@
     "seed": 38698,
     "accent_reference": "br-m_bm_daniel0.8_am_adam_+0.wav",
     "description": "A man in his early forties, speaking with a natural Anglo-Irish, a light Irish lilt in educated English accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: an expedition leader's account. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
-    "status": "cast",
+    "status": "recast-pending",
     "reference_sha256": "816e92f8876741ad",
     "measured": {
      "mos": 4.396,
@@ -1827,7 +1731,7 @@
     "seed": 30754,
     "accent_reference": "br-m_bm_daniel_-1.wav",
     "description": "A man in his early forties, speaking with a natural plain English, Yorkshire-born accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: a second-in-command's brief words. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
-    "status": "cast",
+    "status": "recast-pending",
     "reference_sha256": "0c38b720e569ddeb",
     "measured": {
      "mos": 4.41,
@@ -1861,7 +1765,7 @@
     "seed": 37705,
     "accent_reference": "br-m_bm_george_+1.wav",
     "description": "A man in his early forties, speaking fluent English with a light, natural Norwegian-inflected English accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: a whaling station manager's grave reply. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
-    "status": "cast",
+    "status": "recast-pending",
     "reference_sha256": "e23f61923b609110",
     "measured": {
      "mos": 4.429,
@@ -1896,7 +1800,7 @@
     "seed": 53279,
     "accent_reference": "br-m_bm_lewis0.8_am_onyx_+0.wav",
     "description": "A man middle-aged, speaking with a natural plain English accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: a diary entry. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
-    "status": "cast",
+    "status": "recast-pending",
     "reference_sha256": "e4781a52398bc258",
     "measured": {
      "mos": 4.481,
