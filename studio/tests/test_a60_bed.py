@@ -537,3 +537,45 @@ def test_a_short_gap_after_a_featured_cue_does_not_step_down_before_the_voice():
     step = int(round(0.1 / grid))
     drop = max(float(g[i] - g[i + step]) for i in range(i0, i1 - step))
     assert drop <= 1.0, drop                              # no step down at the pre-roll's start (it was about 2 dB)
+
+
+def _over_share():
+    """Speech over 100 s with 5 s of it about 9.6 dB over the music: a residue well over 2% of the windows."""
+    rng = np.random.default_rng(7)
+    voice = (rng.standard_normal(100 * RATE) * 0.05).astype(np.float32)
+    music = np.zeros_like(voice)
+    music[30 * RATE: 35 * RATE] = voice[30 * RATE: 35 * RATE] * 0.33
+    spans = [(0.0, 100.0)]
+    ev = SC.phone_check(voice, music, spans)["checks"][0]["evidence"]
+    return voice, music, spans, ev
+
+
+def test_a_residue_over_the_share_needs_the_founders_share_ruling():
+    """NFA (founder ruling 2026-12-11, "Waive all, finish"): over 2% of the windows passes only on a share_ruling by
+    the founder that records the share heard; never more than that, never under the 8 dB floor."""
+    voice, music, spans, ev = _over_share()
+    share = ev["under"] / ev["windows"]
+    assert share > SC.PHONE_WAIVER_SHARE and ev["min_margin_db"] >= SC.PHONE_WAIVER_FLOOR_DB
+    w = {"windows": ev["under_windows"], "by": "founder", "ruling": "Waive all, finish"}
+    plain = SC.phone_check(voice, music, spans, waiver=w)["checks"][0]
+    assert not plain["ok"] and plain["evidence"]["waiver"]["share"] > SC.PHONE_WAIVER_SHARE
+    ruled = dict(w, share_ruling={"by": "founder", "date": "2026-12-11", "ruling": "Waive all, finish",
+                                  "measured_share": round(share, 4)})
+    got = SC.phone_check(voice, music, spans, waiver=ruled)["checks"][0]
+    assert got["ok"] and got["evidence"]["waiver"]["share_ruling"]["measured_share"] == round(share, 4)
+    smaller = dict(ruled, share_ruling=dict(ruled["share_ruling"], measured_share=round(share - 0.01, 4)))
+    assert not SC.phone_check(voice, music, spans, waiver=smaller)["checks"][0]["ok"]      # more than was ruled
+    for bad in ({"by": "CoS", "ruling": "x", "measured_share": 0.05}, {"by": "founder", "ruling": " ", "measured_share": 0.05},
+                {"by": "founder", "ruling": "x"}, "yes"):
+        c = SC.phone_check(voice, music, spans, waiver=dict(w, share_ruling=bad))["checks"][0]
+        assert not c["ok"] and c["evidence"]["waiver"]["share_ruling_problem"]
+
+
+def test_the_floor_has_no_ruling():
+    voice, music, spans, _ = _over_share()
+    music[60 * RATE: 61 * RATE] = voice[60 * RATE: 61 * RATE] * 0.6           # about 4.4 dB: under the 8 dB floor
+    ev = SC.phone_check(voice, music, spans)["checks"][0]["evidence"]
+    assert ev["min_margin_db"] < SC.PHONE_WAIVER_FLOOR_DB
+    w = {"windows": ev["under_windows"], "by": "founder", "ruling": "Waive all, finish",
+         "share_ruling": {"by": "founder", "ruling": "Waive all, finish", "measured_share": 0.5}}
+    assert not SC.phone_check(voice, music, spans, waiver=w)["checks"][0]["ok"]
