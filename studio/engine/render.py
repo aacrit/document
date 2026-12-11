@@ -6380,7 +6380,8 @@ def _journal_clean_human(journal: Journal, unit: str, rep: dict, level: float | 
     return [f"{unit} (voice-clean, a human read: {'; '.join(v['why']) or v.get('fix')})"]
 
 
-def _journal_clean(journal: Journal, unit: str, rep: dict, level: float | None, draft: bool = False) -> list[str]:
+def _journal_clean(journal: Journal, unit: str, rep: dict, level: float | None, draft: bool = False,
+                   waiver: dict | None = None) -> list[str]:
     """A19: a line's cleanup as a decision (the floor and SNR before and after,
     and after levelling) and two lints, blocking on a final render and warnings
     under --draft (CoS, T1e review). voice-clean: the inter-word floor after
@@ -6400,13 +6401,14 @@ def _journal_clean(journal: Journal, unit: str, rep: dict, level: float | None, 
     reasons to refuse."""
     lift = level or 0.0
     sev = "warn" if draft else "block"
+    clean_sev = "warn" if (draft or waiver) else "block"     # a founder's waiver softens voice-clean only (2026-12-11)
     b = rep["before"]
     if not rep["cleaned"]:
         journal.decision("assembly", f"{unit} not cleaned: {rep['why']}", "GRAMMAR A19 cleans synthetic voice lines before levelling",
                          unit=unit, evidence=rep)
-        journal.lint("voice-clean", False, stage="assembly", phase="preflight", unit=unit, severity=sev, grammar="A19",
+        journal.lint("voice-clean", False, stage="assembly", phase="preflight", unit=unit, severity=clean_sev, grammar="A19",
                      evidence={"cleaned": False, "why": rep["why"], "before": b, "fix": "re-render the take"})
-        return [] if draft else [f"{unit} (voice-clean: {rep['why']})"]
+        return [] if (draft or waiver) else [f"{unit} (voice-clean: {rep['why']})"]
     a = rep["after"]
     floor_levelled = None if a["floor_dbfs"] is None else round(a["floor_dbfs"] + lift, 2)
     journal.decision("assembly", f"{unit} cleaned: floor {b['floor_dbfs']:.1f} to {a['floor_dbfs']:.1f} dBFS, SNR {b['snr_db']:.1f} to "
@@ -6465,7 +6467,7 @@ def _journal_clean(journal: Journal, unit: str, rep: dict, level: float | None, 
     out = []
     ok = (floor_levelled is not None and floor_levelled < CLEAN_FLOOR_MAX_DBFS and abs(rep["speech_change_db"]) <= CLEAN_SPEECH_TOL_DB
           and pause_ok and loudest_ok and hiss_ok)
-    journal.lint("voice-clean", ok, stage="assembly", phase="preflight", unit=unit, severity=sev, grammar="A19, T1f",
+    journal.lint("voice-clean", ok, stage="assembly", phase="preflight", unit=unit, severity=clean_sev, grammar="A19, T1f",
                  evidence={"measure": "median power of the raw take's quietest 10% of 20 ms frames, on the cleaned and "
                                       "levelled line, and of its true pauses (live frames outside the speech extent; the floor "
                                       "p90 when there are under 5)",
@@ -6565,6 +6567,8 @@ def _journal_clean(journal: Journal, unit: str, rep: dict, level: float | None, 
                    f"the speech, at {rep.get('gated_near_speech_at_s')} s)")
     for w in pause_why:
         out.append(f"{unit} (voice-chop: {w})")
+    if waiver:                                            # the waived lint refuses nothing; voice-chop still does
+        out = [o for o in out if not o.startswith(f"{unit} (voice-clean")]
     return out if not draft else []
 
 
@@ -7081,8 +7085,22 @@ def journal_take(journal, ln: dict, rec: dict, draft: bool) -> tuple[list[str], 
         unclean = _journal_clean_human(journal, ln["id"], rec["cleaned"], rec["level"], draft, waiver)
         if bad_waiver and not draft:
             unclean = unclean + [f"{ln['id']} ({bad_waiver})"]
+    elif rec["cleaned"] is not None:
+        # founder ruling 2026-12-11 (Not a Free Agent, "Waive 5, fix the 2"): a synthetic reading may carry the same
+        # founder waiver as a human read. voice-clean still measures it and is journaled, as a warning naming the ruling;
+        # a malformed waiver waives nothing, and says why
+        waiver, bad_waiver = voice_clean_waiver(ln)
+        if bad_waiver:
+            journal.lint("voice-clean-waiver", False, stage="assembly", phase="preflight", unit=ln["id"],
+                         severity="warn" if draft else "block", grammar="A19", evidence={"why": bad_waiver})
+        unclean = _journal_clean(journal, ln["id"], rec["cleaned"], rec["level"], draft, waiver)
+        if waiver:
+            journal.decision("assembly", f"{ln['id']} voice-clean waived by the founder ({waiver['date']})",
+                             f"GRAMMAR A19 refined: {waiver['ruling']}", unit=ln["id"], evidence=waiver)
+        if bad_waiver and not draft:
+            unclean = unclean + [f"{ln['id']} ({bad_waiver})"]
     else:
-        unclean = _journal_clean(journal, ln["id"], rec["cleaned"], rec["level"], draft) if rec["cleaned"] is not None else []
+        unclean = []
     bad = None
     if rec["peak"]:
         _journal_peak(journal, ln["id"], rec["peak"], draft)
