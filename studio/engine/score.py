@@ -1617,6 +1617,25 @@ def repetition_checks(cues: list[dict]) -> list[dict]:
 PHONE_WAIVER_FLOOR_DB = 8.0          # a waived window is never under this (CoS residue rule, 2026-12-08)
 PHONE_WAIVER_SHARE = 0.02            # ... and at most this share of the speech windows is waived
 PHONE_WAIVER_MATCH_S = 0.25          # a window matches a waived one within this
+PHONE_SHARE_RULING_TOL = 0.001       # a share over PHONE_WAIVER_SHARE: never more than the founder's ruling recorded
+
+
+def phone_share_ruling(waiver: dict | None) -> tuple[dict | None, str | None]:
+    """A phone_check_waiver's ``share_ruling`` (NFA, founder ruling 2026-12-11 "Waive all, finish"): the only way a
+    waived residue may be over PHONE_WAIVER_SHARE of the speech windows. {by: "founder", date, ruling: "<the
+    founder's words>", measured_share: <the share the founder heard, 0 to 1>}. Returns (it, None) when well formed,
+    (None, why) when present but not, (None, None) when absent. The floor (PHONE_WAIVER_FLOOR_DB) has no ruling."""
+    sr = (waiver or {}).get("share_ruling")
+    if sr is None:
+        return None, None
+    if not isinstance(sr, dict):
+        return None, "share_ruling is not an object {by, date, ruling, measured_share}"
+    probs = [p for p in (
+        None if sr.get("by") == "founder" else "by is not 'founder' (only the founder rules a share over the limit)",
+        None if str(sr.get("ruling") or "").strip() else "ruling (the founder's words) is empty",
+        None if isinstance(sr.get("measured_share"), (int, float)) and not isinstance(sr.get("measured_share"), bool)
+        and 0 < float(sr["measured_share"]) <= 1 else "measured_share must be the share the founder heard, 0 to 1") if p]
+    return (None, "share_ruling: " + "; ".join(probs)) if probs else (dict(sr), None)
 
 
 def phone_check(voice: np.ndarray, background: np.ndarray, spans, waiver: dict | None = None) -> dict:
@@ -1660,8 +1679,12 @@ def phone_check(voice: np.ndarray, background: np.ndarray, spans, waiver: dict |
         listed = [(float(x["at_s"]), float(x.get("margin_db", 0.0))) for x in waiver.get("windows") or []]
         unmatched = [w for w in bad if not any(abs(w[1] - t) <= PHONE_WAIVER_MATCH_S + 1e-9 for t, _ in listed)]
         stale = [t for t, _ in listed if not any(abs(w[1] - t) <= PHONE_WAIVER_MATCH_S + 1e-9 for w in bad)]
-        waived = (not unmatched and bad[0][0] >= PHONE_WAIVER_FLOOR_DB - 1e-9 and waiver.get("by") and waiver.get("ruling")
-                  and len(bad) <= PHONE_WAIVER_SHARE * max(1, len(margins)) + 1e-9)
+        share = len(bad) / max(1, len(margins))
+        sr, sr_bad = phone_share_ruling(waiver)
+        share_ok = share <= PHONE_WAIVER_SHARE + 1e-9 or (
+            sr is not None and share <= float(sr["measured_share"]) + PHONE_SHARE_RULING_TOL)
+        waived = bool(not unmatched and bad[0][0] >= PHONE_WAIVER_FLOOR_DB - 1e-9 and waiver.get("by")
+                      and waiver.get("ruling") and share_ok)
     ev = {"what": "the dialogue, intelligible on a small speaker", "lines": lines, "windows": len(margins),
           "min_margin_db": worst[0][0] if worst else None,
           "p10_margin_db": round(float(np.percentile(margins, 10)), 1) if margins else None,
@@ -1671,6 +1694,11 @@ def phone_check(voice: np.ndarray, background: np.ndarray, spans, waiver: dict |
           "under_windows": [{"at_s": t, "margin_db": m} for m, t in sorted(bad, key=lambda w: w[1])],
           "waiver": None if not waiver else {"by": waiver.get("by"), "ruling": waiver.get("ruling"),
                                              "listed": len(waiver.get("windows") or []), "waived": bool(waived),
+                                             "share": round(len(bad) / max(1, len(margins)), 4) if bad else 0.0,
+                                             "share_limit": PHONE_WAIVER_SHARE,
+                                             "share_ruling": phone_share_ruling(waiver)[0],
+                                             "share_ruling_problem": phone_share_ruling(waiver)[1],
+                                             "floor_db": PHONE_WAIVER_FLOOR_DB,
                                              "unmatched": [{"at_s": t, "margin_db": m} for m, t in unmatched][:30],
                                              "listed_not_found": stale[:30]},
           "simulation": f"mono, {PHONE_HP_HZ:g} Hz high-pass (24 dB an octave), {PHONE_LP_HZ:g} Hz roll-off (6 dB an octave)",
