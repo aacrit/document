@@ -1883,7 +1883,7 @@ def still_windows(cam: dict, s: dict, size, W: int, H: int, hz: float = FPS) -> 
     L = M.Layout(W, H)
     for k in range(int(math.floor(dur * hz)) + 1):
         t = min(k / hz, dur)
-        f = OV.framing_at(cam, t, dur)
+        f = OV.framing_at(cam, t, dur, hz)
         src, dst = M.still_view(size, L, z=f["z"], cx=f["x"], cy=f["y"], clamp=cam["clamp"])
         out.append((t, src))
     return out
@@ -1921,7 +1921,7 @@ def tour_lints(lint, journal: Journal, s: dict, cam: dict, size, W: int, H: int,
     wins, bad, z_min = [], [], math.inf
     for k in range(int(math.floor(dur * fps)) + 1):          # every frame at the film's master rate (A44)
         t = min(k / fps, dur)
-        f = OV.framing_at(cam, t, dur)
+        f = OV.framing_at(cam, t, dur, fps)
         src, dst = M.still_view(size, L, z=f["z"], cx=f["x"], cy=f["y"], clamp=cam["clamp"])
         inside = src[0] >= -0.5 and src[1] >= -0.5 and src[2] <= size[0] + 0.5 and src[3] <= size[1] + 0.5
         full = dst == (0.0, 0.0, float(W), float(H))
@@ -2370,6 +2370,19 @@ def fill_safe(fill: dict) -> bool:
     return FILL_SAFE[0] <= x <= FILL_SAFE[2] and FILL_SAFE[1] <= y <= FILL_SAFE[3]
 
 
+def camera_in_motion_lint(lint, s: dict, cam: dict | None, fps: float) -> None:
+    """The camera law (founder ruling 2026-12-11, "Never start from still"): every shot is fully static, or in motion
+    from its first frame to its last. Measured on what the renderer draws (``overlays.framing_at``, per frame): a
+    moving piece's first two and last two frame steps are at least half its median step (no visible ease from rest,
+    no settle to rest) and no frame inside rests. Blocking on a final."""
+    if cam is None:
+        return
+    chk = OV.motion_check(cam, float(s["_dur"]), fps)
+    lint("camera-in-motion", chk["ok"], unit=s["id"], stage="motion", grammar="camera law (founder 2026-12-11)",
+         evidence=dict(chk, fix=None if chk["ok"] else "the move must be at speed at its in and out points and never "
+                                                        "rest: a move or a static frame, never both in one shot"))
+
+
 def fill_lints(lint, journal: Journal, s: dict, cam: dict | None) -> None:
     """A34 at plan time, for a still or a clip. A FILL refuses: ``fill_ok:
     false`` beside it (fill-declared), a first framing that is not the whole
@@ -2393,10 +2406,11 @@ def fill_lints(lint, journal: Journal, s: dict, cam: dict | None) -> None:
          evidence={"preset": FILL, "fill_ok": s.get("fill_ok"),
                    "fix": None if s.get("fill_ok") is not False else "a FILL fills: drop fill_ok: false or the preset"})
     first = cam["path"][0]
-    opens = (abs(first["z"] - 1.0) < 1e-9 and abs(first["x"] - 0.5) < 1e-9 and abs(first["y"] - 0.5) < 1e-9
-             and cam["open_s"] >= min(2.0, 0.4 * dur) - 1e-9)
-    lint("fill-opens-whole", opens, unit=s["id"], stage="motion", grammar="A7, A34",
-         evidence={"first": first, "open_s": round(cam["open_s"], 3), "dur_s": round(dur, 3)})
+    # the camera law (founder ruling 2026-12-11) supersedes A34's "open whole, hold, then push": the first frame is
+    # still the whole picture (A7), and the push is already moving at it (camera-in-motion judges the move)
+    opens = abs(first["z"] - 1.0) < 1e-9 and abs(first["x"] - 0.5) < 1e-9 and abs(first["y"] - 0.5) < 1e-9
+    lint("fill-opens-whole", opens, unit=s["id"], stage="motion", grammar="A7, A34 (camera law 2026-12-11)",
+         evidence={"first": first, "dur_s": round(dur, 3)})
     lint("fill-inside-picture", f["end_inside_picture"], unit=s["id"], stage="motion", grammar="4.2, A7, A34",
          evidence={"end_window_px": f["end_window_px"], "picture": f["picture"]})
     if s.get("kind") == "archive_video":         # A7 for a moving picture: the reviewer sees every person through the move
@@ -3554,7 +3568,9 @@ def build_plan(film: Path, *, W: int, H: int, burn_subtitles: bool, journal: Jou
             cam = still_camera(s, size, W, H, words=words, fps=fps, avoid=avoid)
             cam = engine_cover(s, cam, size, W, H, words, journal, fps=fps, avoid=avoid, text_spans=text_spans)
             s["_cam"] = cam
+            cam["fps"] = fps                               # the camera law draws each planned stop on a frame
             fill_lints(lint, journal, s, cam)
+            camera_in_motion_lint(lint, s, cam, fps)
             ml_upscale_lint(lint, s)
             if cam["preset"] == TOUR or cam.get("a41"):
                 sp = tour_lints(lint, journal, s, cam, size, W, H, fps=fps)
@@ -3704,7 +3720,10 @@ def build_plan(film: Path, *, W: int, H: int, burn_subtitles: bool, journal: Jou
                     s["_video"]["decode"] = [even(vw * z), even(vh * z)]
                     s["_video"]["resampler"] = dict(s["_video"]["resampler"], scale=round(vh * z / pr["height"], 4),
                                                     camera="FILL: bicubic window of the decoded frame (PIL), at most 1:1")
+            if s.get("_cam") is not None:
+                s["_cam"]["fps"] = fps
             fill_lints(lint, journal, s, cam)
+            camera_in_motion_lint(lint, s, s.get("_cam"), fps)
             s["_resampler"] = s["_video"]["resampler"]
             u.settings = {"conform": conf, "resampler": s["_resampler"], "neutralise_cast": neutral}
             u.extra.update(conform=conf, resampler=s["_resampler"], fit=[vw, vh], neutralise_cast=neutral)
@@ -4801,7 +4820,7 @@ class Pictures:
         framing then (A34), or centred on the letterbox field."""
         cam = s.get("_cam")
         if cam is not None and len(cam["path"]) > 1:   # A34: the whole frame first, then the rostrum move to the fill
-            f = OV.framing_at(cam, t_local, s["_dur"])
+            f = OV.framing_at(cam, t_local, s["_dur"], fps_of(self.plan))
             return M.fit_still(fr, self.L, z=f["z"], cx=f["x"], cy=f["y"], clamp=cam["clamp"])
         out = Image.new("RGB", (self.plan["W"], self.plan["H"]), M.PALETTE["letterbox"])
         out.paste(fr, ((self.plan["W"] - fr.width) // 2, (self.plan["H"] - fr.height) // 2))
@@ -4858,7 +4877,7 @@ class Pictures:
             return self.title(s, t_local)
         cam = s["_cam"]
         img = self.still(s)
-        f = OV.framing_at(cam, t_local, s["_dur"])          # the opening framing, then the rostrum move
+        f = OV.framing_at(cam, t_local, s["_dur"], fps_of(self.plan))   # the camera law's framing (overlays)
         pic = M.fit_still(img, self.L, z=f["z"], cx=f["x"], cy=f["y"], clamp=cam["clamp"])
         return OV.draw(pic, s, t_local, f, self.L, img.size) if s.get("_overlay") else pic   # A32: marks on the sheet
 

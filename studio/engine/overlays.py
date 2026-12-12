@@ -214,9 +214,24 @@ def find_camera(shot: dict, size, W: int, H: int, *, open_s: float) -> dict:
             "z_rel_max": max(1.0, z_max / base), "scan_zmax": zmax, "requested_z_max": requested_z_max}
 
 
-def framing_at(cam: dict, t: float, dur: float) -> dict:
-    """The still's framing at local time t: the opening framing, then the
-    rostrum move through the path (the renderer's own rule for every still)."""
+# The camera law (founder ruling 2026-12-11, verbatim in doctrine/decisions/2026-12-07-voices-camera-sound.md): "Never
+# start from still. ... If there is movement in the picture, it starts with the movement. Only still photos are
+# still." Every shot is fully static, or in motion from its first frame to its last: no ease from rest, no settle to
+# rest, no rest inside. The planned path (its stops, legs, holds and eases, A41/A54/A59) keeps its framings; the law
+# re-times it: the path's rests dropped and the rest traversed at one speed over the shot, as a move already at speed
+# before the in point and still at speed after the out point, sampled inside. A hard cut inside a shot (A54 classic
+# coverage) starts a new piece: each piece is static or moving on its own (still > cut to medium > cut to close).
+LAW_SAMPLES_HZ = 120.0               # the planned path read this finely before it is re-timed
+LAW_STILL_EPS = 1e-4                 # a piece that travels less than this (window widths + log zoom) is static
+LAW_SLOW_RATIO = 0.35               # a planned stretch slower than this share of the path's median step is a stop
+LAW_STOP_RATIO = 0.15               # a local minimum of the planned step under this share of its median is a stop
+LAW_MERGE_SHARE = 0.001             # two stops closer than this share of the travel are one (a momentary hold)
+LAW_SLOW_MIN_S = 0.25               # ... when it lasts at least this long in the plan
+_LAW_CACHE: dict = {}                # (id(cam), dur) -> (cam, pieces): each camera's re-timed table, read once
+
+
+def raw_framing_at(cam: dict, t: float, dur: float) -> dict:
+    """The planned path's framing at local time t, before the camera law re-times it."""
     if cam.get("tour") is not None:          # A41: a still's tour, in picture space, drawn in frame space
         tl = cam["tour"]
         return T.to_frame(T.at(tl, t), tl["size"], cam["W"], cam["H"])
@@ -228,6 +243,341 @@ def framing_at(cam: dict, t: float, dur: float) -> dict:
     # A34 (FILL): a camera may move over ``move_s`` and then hold its end framing; otherwise the move fills the shot
     move = cam.get("move_s") or (dur - cam["open_s"])
     return M.rostrum_framing(min(t - cam["open_s"], move), move, p[0], p[-1], via=p[1:-1])
+
+
+def _step(a: dict, b: dict) -> float:
+    """The eye's travel between two framings: the pan in widths of the visible window (it is 1/z of the frame) plus
+    the zoom as a log ratio."""
+    z = max(min(a["z"], b["z"]), 1e-6)
+    return math.hypot((b["x"] - a["x"]) * z, (b["y"] - a["y"]) * z) + abs(math.log(max(b["z"], 1e-6) / max(a["z"], 1e-6)))
+
+
+def _pieces(cam: dict, dur: float) -> list[tuple[float, float]]:
+    cuts = sorted(c for c in ((cam.get("tour") or {}).get("cuts") or ()) if 0.0 < c < dur)
+    edges = [0.0, *cuts, dur]
+    return [(a, b) for a, b in zip(edges, edges[1:]) if b > a]
+
+
+def _vec(a: dict, b: dict) -> tuple[float, float, float]:
+    z = max(min(a["z"], b["z"]), 1e-6)
+    return ((b["x"] - a["x"]) * z, (b["y"] - a["y"]) * z, math.log(max(b["z"], 1e-6) / max(a["z"], 1e-6)))
+
+
+def _anchors(fs: list[dict], cum: list[float]) -> list[int]:
+    """The planned path's stops among its samples: its ends, where it comes to rest (the first sample of a hold: the
+    framing it held), and where it turns back (a reversal). The law draws each of these on a frame of its own, so a
+    framing the plan dwelt on (a person seen whole, a must-show region) is still drawn exactly."""
+    n = len(fs)
+    out = [0]
+    moving_prev = False
+    prev_v = None
+    rest_from = None
+    for i in range(1, n):
+        d = cum[i] - cum[i - 1]
+        v = _vec(fs[i - 1], fs[i])
+        moving = d > 1e-9
+        if moving_prev and not moving:
+            rest_from = i - 1                            # the path comes to rest: anchored in the run's middle below,
+        elif moving and not moving_prev and rest_from is not None:   # inside the hold (an ease creeps up to it)
+            out.append((rest_from + i - 1) // 2)
+            rest_from = None
+        if moving and prev_v is not None and moving_prev:
+            if v[0] * prev_v[0] + v[1] * prev_v[1] + v[2] * prev_v[2] < 0:
+                out.append(i - 1)                        # it turns back here
+        if moving:
+            prev_v = v
+        moving_prev = moving
+    if rest_from is not None:                            # a rest that runs to the end: the end itself
+        out.append(n - 1)
+    # where the plan lingered without stopping (A54's creep, a settle): the middle of each stretch moving under
+    # LAW_SLOW_RATIO of the path's median step is a stop too, so the framing the plan meant the eye to read is drawn
+    steps = [cum[i] - cum[i - 1] for i in range(1, n)]
+    moving = sorted(x for x in steps if x > 1e-9)
+    if moving:
+        med = moving[len(moving) // 2]
+        i = 0
+        while i < len(steps):
+            if 1e-9 < steps[i] < LAW_SLOW_RATIO * med:
+                j = i
+                while j + 1 < len(steps) and 1e-9 < steps[j + 1] < LAW_SLOW_RATIO * med:
+                    j += 1
+                # a ramp from or into rest (it touches a path end or a hold) is the ease the law removes, not a look
+                at_rest = i == 0 or j == len(steps) - 1 or steps[i - 1] <= 1e-9 or steps[j + 1] <= 1e-9
+                if not at_rest and (j - i + 1) / LAW_SAMPLES_HZ >= LAW_SLOW_MIN_S:
+                    out.append((i + j + 1) // 2)
+                i = j + 1
+            else:
+                i += 1
+        # a planned stop between two legs (the rostrum curve slowing to it and leaving it): a local minimum of the
+        # step, nearly at rest, away from the path's own ends
+        i = 1
+        while i < len(steps) - 1:                      # one stop a dip: the lowest step of each brief run under it
+            if 1e-9 < steps[i] < LAW_STOP_RATIO * med:
+                j = i
+                while j + 1 < len(steps) - 1 and 1e-9 < steps[j + 1] < LAW_STOP_RATIO * med:
+                    j += 1
+                if (j - i + 1) / LAW_SAMPLES_HZ < LAW_SLOW_MIN_S:
+                    out.append(min(range(i, j + 1), key=lambda k: steps[k]))
+                i = j + 1
+            else:
+                i += 1
+    out = sorted(set(out))
+    if out[-1] != n - 1:
+        out.append(n - 1)
+    gap = max(1e-9, LAW_MERGE_SHARE * cum[-1])
+    keep = [out[0]]
+    for i in out[1:-1]:                                  # stops closer than LAW_MERGE_SHARE of the travel are one stop
+        if cum[i] - cum[keep[-1]] > gap and cum[-1] - cum[i] > gap:
+            keep.append(i)
+    keep.append(n - 1)
+    return keep
+
+
+def law_table(cam: dict, dur: float) -> list[dict]:
+    """Each piece of the shot (between in-shot cuts) as the law plays it: its planned samples, their cumulative
+    travel, its stops (``_anchors``), and whether it moves. Cached in the module, never on the camera."""
+    key = (id(cam), round(float(dur), 6))
+    got = _LAW_CACHE.get(key)
+    if got is not None and got[0] is cam:              # never on the camera dict: it is part of the shot's cache key
+        return got[1]
+    pieces = []
+    for a, b in _pieces(cam, dur):
+        n = max(8, int(math.ceil((b - a) * LAW_SAMPLES_HZ)))
+        ts = [a + (b - a) * k / n for k in range(n + 1)]
+        # a cut's own instant belongs to the piece after it: sample just inside each end
+        eps = min(1e-6, (b - a) / (4 * n))
+        lo = a if a <= 0.0 else a + eps                    # the film's own first instant is drawn exactly (A7)
+        fs = [raw_framing_at(cam, min(max(t, lo), b - eps), dur) for t in ts]
+        cum = [0.0]
+        for f0, f1 in zip(fs, fs[1:]):
+            cum.append(cum[-1] + _step(f0, f1))
+        pieces.append({"a": a, "b": b, "ts": ts, "fs": fs, "cum": cum, "moves": cum[-1] > LAW_STILL_EPS,
+                       "anchors": _anchors(fs, cum)})
+    if len(_LAW_CACHE) > 4096:
+        _LAW_CACHE.clear()
+    _LAW_CACHE[key] = (cam, pieces)
+    return pieces
+
+
+LAW_LEG_FLOOR = 0.4                  # a leg never runs under this share of its faster neighbour's speed (CoS 2026-12-11)
+
+
+def _anchor_positions(pc: dict, fps: float | None) -> tuple[list[float], float, float]:
+    """Where each kept stop is drawn (``_placed``), with the stops it keeps: see ``_placed``."""
+    pos, origin, unit, _ = _placed(pc, fps)
+    return pos, origin, unit
+
+
+def _placed(pc: dict, fps: float | None) -> tuple[list[float], float, float, list[int]]:
+    """``_place`` over the piece's stops, dropping an interior stop whose leg would have to be shorter than a frame
+    to run at LAW_LEG_FLOOR of its neighbour (a sub-frame settle nobody sees), until every leg holds the floor.
+    Returns (positions, origin, unit, the stops kept)."""
+    keep = list(pc["anchors"])
+    while True:
+        pos, origin, unit = _place([pc["ts"][i] for i in keep], [pc["cum"][i] for i in keep], pc, fps)
+        if not fps or len(keep) <= 2:
+            return pos, origin, unit, keep
+        ds = [pc["cum"][i] for i in keep]
+        v = [(ds[k + 1] - ds[k]) / (pos[k + 1] - pos[k]) for k in range(len(pos) - 1)]
+        drop = None
+        for k in range(len(v)):
+            nb = max([v[j] for j in (k - 1, k + 1) if 0 <= j < len(v)] or [0.0])
+            if v[k] < LAW_LEG_FLOOR * nb - 1e-12 and pos[k + 1] - pos[k] <= 1.0 + 1e-9:
+                drop = k + 1 if k + 1 < len(keep) - 1 else k      # the micro-leg's interior end
+                break
+        if drop is None or drop == 0 or drop == len(keep) - 1:
+            return pos, origin, unit, keep
+        keep.pop(drop)
+
+
+def _place(ts: list[float], ds: list[float], pc: dict, fps: float | None) -> tuple[list[float], float, float]:
+    """Where each stop is drawn: at its planned time, so a stop anchored to a narration word arrives on it (A41, A43;
+    CoS ruling 2026-12-11: word arrival kept, per-leg speeds), with ``fps`` snapped to its nearest frame, strictly in
+    order, the piece's first and last frames its ends. A leg slower than LAW_LEG_FLOOR of a neighbour gives time to
+    that neighbour until it is not (the only drift from a word). Returns (positions, origin, unit): position p is
+    shot time origin + p * unit."""
+    if fps:
+        first = math.ceil(pc["a"] * fps - 1e-6)
+        last = math.ceil(pc["b"] * fps - 1e-6) - 1             # the frames whose time lies in [a, b)
+        n = max(1, last - first)
+        origin, unit = first / fps, 1.0 / fps
+    else:
+        n, origin, unit = pc["b"] - pc["a"], pc["a"], 1.0
+    pos = [min(float(n), max(0.0, (t - origin) / unit)) for t in ts]
+    pos[0], pos[-1] = 0.0, float(n)
+    m = len(pos)
+    for _ in range(4 * m):                                 # the leg-speed floor: time moves from a fast leg to a slow one
+        changed = False
+        h = [pos[k + 1] - pos[k] for k in range(m - 1)]
+        v = [(ds[k + 1] - ds[k]) / h[k] if h[k] > 0 else math.inf for k in range(m - 1)]
+        for k in range(m - 1):
+            for j in (k - 1, k + 1):
+                if 0 <= j < m - 1 and v[j] < math.inf and v[k] < LAW_LEG_FLOOR * v[j] - 1e-12:
+                    want = (ds[k + 1] - ds[k]) / (LAW_LEG_FLOOR * v[j])
+                    shift = h[k] - want                    # leg k shortened to run at the floor, leg j lengthened
+                    if j == k + 1:
+                        pos[k + 1] -= shift
+                    else:
+                        pos[k] += shift
+                    changed = True
+                    break
+            if changed:
+                break
+        if not changed:
+            break
+    if fps:
+        pos = [float(round(q)) for q in pos]
+        pos[0], pos[-1] = 0.0, float(n)
+        for k in range(1, m):                              # at least a frame apart, in order
+            pos[k] = max(pos[k], pos[k - 1] + 1)
+        for k in range(m - 2, 0, -1):
+            pos[k] = min(pos[k], pos[k + 1] - 1)
+        if any(b2 <= a2 for a2, b2 in zip(pos, pos[1:])):  # more stops than frames: spread by travel alone
+            D = ds[-1]
+            pos = [n * d / D for d in ds]
+    return pos, origin, unit
+
+
+def _pchip_slopes(pos: list[float], ds: list[float]) -> list[float]:
+    """Fritsch-Carlson slopes of the travel through the stops: the speed is continuous (no jerk at a stop), never
+    negative, and at each end the end leg's own speed (already moving at the in and out points)."""
+    m = len(pos)
+    h = [pos[k + 1] - pos[k] for k in range(m - 1)]
+    sl = [(ds[k + 1] - ds[k]) / h[k] for k in range(m - 1)]
+    if m == 2:
+        return [sl[0], sl[0]]
+    out = [sl[0]]
+    for k in range(1, m - 1):
+        a, b = sl[k - 1], sl[k]
+        if a <= 0 or b <= 0:
+            out.append(0.0)
+        else:
+            w1, w2 = 2 * h[k] + h[k - 1], h[k] + 2 * h[k - 1]
+            out.append((w1 + w2) / (w1 / a + w2 / b))
+    out.append(sl[-1])
+    return out
+
+
+def _travel_at(pos: list[float], ds: list[float], slopes: list[float], phi: float) -> float:
+    k = max(0, min(len(pos) - 2, next((j for j in range(len(pos) - 1) if phi <= pos[j + 1]), len(pos) - 2)))
+    h = pos[k + 1] - pos[k]
+    u = (phi - pos[k]) / h if h > 0 else 0.0
+    u2, u3 = u * u, u * u * u
+    return ((2 * u3 - 3 * u2 + 1) * ds[k] + (u3 - 2 * u2 + u) * h * slopes[k]
+            + (-2 * u3 + 3 * u2) * ds[k + 1] + (u3 - u2) * h * slopes[k + 1])
+
+
+def word_drift(cam: dict, dur: float, fps: float | None = None) -> list[dict]:
+    """Each planned stop's time against the time the law draws it (``camera-word-drift``, a reviewer item)."""
+    out = []
+    for pc in law_table(cam, dur):
+        if not pc["moves"]:
+            continue
+        pos, origin, unit, keep = _placed(pc, fps or cam.get("fps"))
+        for i, p in zip(keep, pos):
+            planned, drawn = pc["ts"][i], origin + p * unit
+            out.append({"planned_s": round(planned, 3), "drawn_s": round(drawn, 3), "drift_s": round(drawn - planned, 3)})
+    return out
+
+
+def framing_at(cam: dict, t: float, dur: float, fps: float | None = None) -> dict:
+    """The framing the renderer draws at local time t under the camera law: a static piece holds its planned first
+    framing; a moving one traverses its planned path, rests dropped, each planned stop drawn on a frame of its own
+    and the travel between two stops at one speed. ``fps`` (or the camera's own ``fps``) places the stops on frames;
+    without it they are placed in time."""
+    pieces = law_table(cam, dur)
+    if not pieces:
+        return raw_framing_at(cam, t, dur)
+    pc = next((p for p in pieces if p["a"] - 1e-9 <= t < p["b"]), pieces[0] if t < 0 else pieces[-1])
+    if not pc["moves"]:
+        return dict(pc["fs"][0])
+    pos, origin, unit, keep = _placed(pc, fps or cam.get("fps"))
+    ds = [pc["cum"][i] for i in keep]
+    phi = (t - origin) / unit
+    slopes = None
+    # the handles (a plate's frames before the shot's first and after its last): the move carries on at its end speed,
+    # past the edge, as if it had started before the in point and runs on after the out point
+    if phi < pos[0] and pc is pieces[0]:
+        slopes = _pchip_slopes(pos, ds)
+        return _extend(pc, 0, slopes[0] * (phi - pos[0]))
+    if phi > pos[-1] and pc is pieces[-1]:
+        slopes = _pchip_slopes(pos, ds)
+        return _extend(pc, len(pc["fs"]) - 1, slopes[-1] * (phi - pos[-1]))
+    phi = min(max(phi, pos[0]), pos[-1])
+    target = min(max(_travel_at(pos, ds, _pchip_slopes(pos, ds), phi), 0.0), ds[-1])
+    cum, fs = pc["cum"], pc["fs"]
+    lo, hi = 0, len(cum) - 1
+    while hi - lo > 1:                                  # the sample interval whose travel holds the target
+        mid = (lo + hi) // 2
+        if cum[mid] < target:
+            lo = mid
+        else:
+            hi = mid
+    d = cum[hi] - cum[lo]
+    u = 0.0 if d <= 0 else (target - cum[lo]) / d
+    u = min(max(u, 0.0), 1.0)
+    f0, f1 = fs[lo], fs[hi]
+    if u >= 1.0 - 1e-12:
+        return dict(f1)
+    if u <= 1e-12:
+        return dict(f0)
+    return {"z": f0["z"] * (f1["z"] / f0["z"]) ** u, "x": f0["x"] + (f1["x"] - f0["x"]) * u,
+            "y": f0["y"] + (f1["y"] - f0["y"]) * u}
+
+
+def _extend(pc: dict, i: int, q: float) -> dict:
+    """The framing ``q`` travel past the piece's end sample ``i`` (0: before its first, negative q; last: after its last),
+    along the path's own direction at that end, its zoom held inside the range the plan itself used."""
+    fs = pc["fs"]
+    j = next((k for k in (range(1, len(fs)) if i == 0 else range(len(fs) - 2, -1, -1))
+              if _step(fs[i], fs[k]) > 1e-9), None)
+    if j is None:
+        return dict(fs[i])
+    a, b = (fs[i], fs[j]) if i == 0 else (fs[j], fs[i])        # the direction of travel at that end
+    d = _step(a, b)
+    z0 = fs[i]["z"]
+    ux, uy, ul = (b["x"] - a["x"]) / d, (b["y"] - a["y"]) / d, math.log(b["z"] / a["z"]) / d
+    zs = [f["z"] for f in fs]
+    z = min(max(z0 * math.exp(ul * q), min(zs)), max(zs))
+    return {"z": z, "x": fs[i]["x"] + ux * q, "y": fs[i]["y"] + uy * q}
+
+
+def motion_check(cam: dict, dur: float, fps: float, *, ease_ratio: float = 0.5, rest_ratio: float = 0.2) -> dict:
+    """The camera-in-motion lint's measure (founder ruling 2026-12-11): each piece's per-frame travel as the renderer
+    draws it. A moving piece passes when its first two and last two frame steps are at least ``ease_ratio`` of its
+    median step (no visible ease from rest or settle to rest) and no frame step inside is under ``rest_ratio`` of it
+    (no rest inside). A static piece passes."""
+    out = []
+    for pc in law_table(cam, dur):
+        first, last = math.ceil(pc["a"] * fps - 1e-6), math.ceil(pc["b"] * fps - 1e-6) - 1
+        ts = [k / fps for k in range(first, last + 1)]                     # the frames drawn, as drawn
+        fs = [framing_at(cam, t, dur, fps) for t in ts]
+        steps = [_step(a, b) for a, b in zip(fs, fs[1:])]
+        if not pc["moves"] or not steps:
+            out.append({"from_s": round(pc["a"], 3), "to_s": round(pc["b"], 3), "moves": False, "ok": True})
+            continue
+        med = sorted(steps)[len(steps) // 2]
+        ends = steps[:2] + steps[-2:]
+        # a visible ease is sustained: two slow frames together at an end, or its first (last) three frames averaging
+        # under 0.6 of the median; one slow frame (a planned stop a frame from the cut, 1/24 s) is not an ease
+        eased = []
+        for seq in (steps, steps[::-1]):                   # each end against its own leg's speed just inside it
+            side, cruise = seq[:3], seq[3:12]
+            ref = sorted(cruise)[len(cruise) // 2] if cruise else med
+            if ref > 0 and len(side) >= 2 and ((side[0] < ease_ratio * ref and side[1] < ease_ratio * ref)
+                                               or sum(side) / len(side) < 0.6 * ref):
+                eased.append([round(x / ref, 3) for x in side])
+        rests = 0
+        w = max(3, int(round(fps)))                        # a rest: two frames together near zero for their second
+        for k in range(2, len(steps) - 3):
+            near = steps[max(0, k - w):k + w + 1]
+            ref = max(near) if near else 0.0
+            if ref > 0 and steps[k] < rest_ratio * ref and steps[k + 1] < rest_ratio * ref:
+                rests += 1
+        out.append({"from_s": round(pc["a"], 3), "to_s": round(pc["b"], 3), "moves": True, "ok": not eased and not rests,
+                    "end_step_ratios": [round(x / med, 3) for x in ends] if med > 0 else None,
+                    "eased_ends": eased, "rest_frames": rests})
+    return {"pieces": out, "ok": all(p["ok"] for p in out)}
 
 
 # --------------------------------------------------------------------------

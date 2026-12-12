@@ -94,8 +94,11 @@ def test_a_clips_handles_are_as_long_as_its_source_allows():
     sp = LY.plate_spec(_plan([clip]), 0)
     assert (sp["head_frames"], sp["tail_frames"]) == (12, 12)    # half a second of reel either side
     assert (sp["head_from"], sp["tail_from"]) == ("source", "source")
+    # long handles (founder 2026-12-11): as much reel as there is, to its own scene cut, at most 30 s a side
     roomy = dict(clip, in_s=10.0, out_s=13.0, _video={"probe": {"duration_s": 60.0}})
-    assert LY.plate_spec(_plan([roomy]), 0)["head_frames"] == 24
+    assert LY.plate_spec(_plan([roomy]), 0)["head_frames"] == 240                     # the reel's 10 s before it
+    deep = dict(clip, in_s=40.0, out_s=43.0, _video={"probe": {"duration_s": 120.0}})
+    assert LY.plate_spec(_plan([deep]), 0)["head_frames"] == int(LY.HANDLE_CLIP_MAX_S * 24)
     at_zero = dict(clip, in_s=0.0, out_s=3.0)
     sp = LY.plate_spec(_plan([at_zero]), 0)
     assert sp["head_frames"] == 0 and sp["head_from"] == "none"
@@ -331,12 +334,12 @@ def test_write_layers_reuses_a_cached_plate_on_a_second_pass(tmp_path, monkeypat
 
 def test_write_layers_removes_a_plate_under_a_stale_key(tmp_path, monkeypatch):
     plan = _two_shot_plan()
-    manifest1, _ = _write_layers_fast(plan, tmp_path, monkeypatch, env_key={"v": 1})
+    manifest1, _ = _write_layers_fast(plan, tmp_path, monkeypatch, env_key={"ffmpeg": "6.1"})
     plates_dir = tmp_path / "layers" / "plates"
     old_files = {p.name for p in plates_dir.iterdir()}
     assert old_files                                 # the first pass's plates are on disk
 
-    manifest2, _ = _write_layers_fast(plan, tmp_path, monkeypatch, env_key={"v": 2})  # a different key: a cache miss
+    manifest2, _ = _write_layers_fast(plan, tmp_path, monkeypatch, env_key={"ffmpeg": "7.0"})  # a new encoder: a miss
     new_files = {p.name for p in plates_dir.iterdir()}
     assert not (old_files & new_files)                # the old key's files are gone, not left alongside the new
     assert new_files                                  # and the new key's plates (and sidecars) are there
@@ -584,8 +587,10 @@ def test_every_plate_holds_its_frames_with_handles_and_a_sidecar(layered):
     by = {p["shot"]: p for p in m["plates"]}
     assert (by["S6"]["head_frames"], by["S6"]["tail_frames"], by["S6"]["head_from"]) == (12, 12, "source")
     assert by["S6"]["source"]["plate_frame_0_s"] == pytest.approx(0.0)
-    assert by["S3"]["dissolve_out_frames"] == 18 and by["S3"]["tail_frames"] == 24
-    assert all(by[s]["head_frames"] == 24 for s in ("S1", "S3", "S5", "S9"))
+    still = int(LY.HANDLE_STILL_S * 24)                       # a still's 10 s handles, its move carried on (2026-12-11)
+    assert by["S3"]["dissolve_out_frames"] == 18 and by["S3"]["tail_frames"] == still
+    assert {s: by[s]["head_frames"] for s in ("S1", "S3", "S5", "S9")} == {"S1": 24, "S3": still, "S5": still,
+                                                                           "S9": 24}     # cards keep a frozen second
 
 
 def test_the_plates_are_x264_and_the_overlay_a_png_sequence_at_the_master_rate(layered):
@@ -944,3 +949,62 @@ def test_an_overlay_drawn_for_this_plan_is_reused(tmp_path, monkeypatch):
     assert LY.cached_overlay(dict(plan, lower_thirds=lt), tmp_path / "overlay") is None
     (tmp_path / "overlay" / LY.overlay_frame_name(3)).unlink()
     assert LY.cached_overlay(plan, tmp_path / "overlay") is None                       # a frame missing: drawn again
+
+
+# --------------------------------------------------------------------------
+# Surgical re-renders (CoS 2026-12-11): a plate keyed on its own recipe; long handles (founder 2026-12-11)
+# --------------------------------------------------------------------------
+
+
+def _still_plan():
+    from studio.engine import overlays as OV  # noqa: F401
+    cam = {"path": [{"z": 1.5, "x": 0.3, "y": 0.5}, {"z": 1.5, "x": 0.7, "y": 0.5}], "open_s": 0.0, "move_s": 4.0,
+           "clamp": "image", "fit_scale": 1.0, "z_max": 1.5}
+    s = _shot("A", "archive_still", 0, 96, asset="SL-1", _cam=cam, _item={"_path": "x.jpg", "id": "SL-1"})
+    return _plan([s, _shot("B", "card", 96, 192, text=["A card"])])
+
+
+def test_an_unrelated_engine_edit_keeps_every_plate_key(monkeypatch):
+    plan = _still_plan()
+    specs = [LY.plate_spec(plan, i) for i in range(2)]
+    keys = [LY.plate_key(plan, i, specs[i], {"SL-1": "ab" * 32}, {"ffmpeg": "x"}) for i in range(2)]
+    monkeypatch.setattr(R, "ENGINE_HASH", "a-different-engine")
+    assert [LY.plate_key(plan, i, specs[i], {"SL-1": "ab" * 32}, {"ffmpeg": "x"}) for i in range(2)] == keys
+    moved = dict(plan, shots=[dict(s) for s in plan["shots"]])
+    moved["shots"][0]["_cam"] = dict(moved["shots"][0]["_cam"], path=[{"z": 1.5, "x": 0.3, "y": 0.5},
+                                                                      {"z": 1.5, "x": 0.6, "y": 0.5}])
+    assert LY.plate_key(moved, 0, specs[0], {"SL-1": "ab" * 32}, {"ffmpeg": "x"}) != keys[0]     # its camera changed
+    assert LY.plate_key(moved, 1, specs[1], {"SL-1": "ab" * 32}, {"ffmpeg": "x"}) == keys[1]     # the card did not
+    retimed = dict(plan, shots=[dict(plan["shots"][0], start_s=9.0), plan["shots"][1]])
+    assert LY.plate_key(retimed, 0, specs[0], {"SL-1": "ab" * 32}, {"ffmpeg": "x"}) == keys[0]  # where it sits: no
+
+
+def test_a_still_has_ten_second_handles_and_its_move_carries_on_through_them():
+    from studio.engine import overlays as OV
+    plan = _still_plan()
+    sp = LY.plate_spec(plan, 0)
+    assert sp["head_frames"] == 240 and sp["head_from"] == "camera" and sp["tail_from"] == "camera"
+    cam = plan["shots"][0]["_cam"]
+    f0, f1 = OV.framing_at(cam, 0.0, 4.0, 24.0), OV.framing_at(cam, 1 / 24, 4.0, 24.0)
+    before = OV.framing_at(cam, -1.0, 4.0, 24.0)
+    after = OV.framing_at(cam, 5.0, 4.0, 24.0)
+    assert before["x"] < f0["x"] < f1["x"] and after["x"] > OV.framing_at(cam, 4.0 - 1 / 24, 4.0, 24.0)["x"]
+    step = f1["x"] - f0["x"]
+    assert (f0["x"] - OV.framing_at(cam, -1 / 24, 4.0, 24.0)["x"]) == pytest.approx(step, rel=0.05)   # at speed
+    assert before["z"] == pytest.approx(1.5)                                    # its zoom held inside the plan's
+    assert LY.plate_spec(plan, 1)["head_frames"] == 24                         # a card keeps its 1 s
+
+
+def test_scene_room_runs_to_the_reels_own_cut(tmp_path):
+    import subprocess
+    reel = tmp_path / "reel.mp4"
+    r = subprocess.run([R.ffmpeg(), "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=160x90:r=24:d=3",
+                        "-f", "lavfi", "-i", "color=c=blue:s=160x90:r=24:d=3", "-filter_complex",
+                        "[0:v][1:v]concat=n=2:v=1[v]", "-map", "[v]", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                        str(reel)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    head, tail = LY.scene_room(reel, 4.0, 5.0, 6.0, cap=30.0)
+    assert head == pytest.approx(1.0, abs=0.1) and tail == pytest.approx(1.0, abs=0.05)   # to the cut at 3 s, the end
+    head, tail = LY.scene_room(reel, 1.0, 2.0, 6.0, cap=30.0)
+    assert head == pytest.approx(1.0, abs=0.05) and tail == pytest.approx(1.0, abs=0.1)   # the reel's start, the cut
+    assert LY.scene_room(reel, 4.0, 5.0, 6.0, cap=0.5) == (0.5, 0.5)                    # the cap

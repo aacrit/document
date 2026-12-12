@@ -63,8 +63,8 @@ def test_the_bracket_opens_and_ends_whole_with_one_push_and_one_pull():
     cam = R.still_camera(shot_of({"people": False, "roi": [TEXT]}, 40.0), size, W, H)
     assert cam["bracket"] is not None and cam["opens_whole"] and cam["clamp"] == "native"
     fs = frames(cam, 40.0)
-    assert fs[0][1] == {"z": 1.0, "x": 0.5, "y": 0.5}
-    assert fs[-1][1]["z"] == pytest.approx(1.0) and fs[-1][1]["x"] == pytest.approx(0.5)
+    assert fs[0][1] == pytest.approx({"z": 1.0, "x": 0.5, "y": 0.5}, abs=1e-9)           # A7: whole at the first frame
+    assert fs[-1][1]["z"] == pytest.approx(1.0, abs=2e-3) and fs[-1][1]["x"] == pytest.approx(0.5, abs=2e-3)
     zs = [f["z"] for _, f in fs]
     assert runs(zs) == [1, -1]                                   # one push in, one pull out, no other reversal
     xs, ys = [f["x"] for _, f in fs], [f["y"] for _, f in fs]
@@ -72,12 +72,10 @@ def test_the_bracket_opens_and_ends_whole_with_one_push_and_one_pull():
     tm = cam["bracket"]["timing"]
     assert tm["open_s"] >= M.BRACKET["open_s"] - 1e-6 and tm["end_s"] >= M.BRACKET["end_s"] - 1e-6
     assert tm["hold_s"] >= M.BRACKET["read_default_s"] - 1e-6     # text with no line count: 3 s
-    # the whole at the start is held, never moved before the settle; the whole at the end is the picture itself
-    assert all(f["z"] <= M.TOUR["whole_creep_max"] + 1e-9 for t, f in fs if t <= tm["open_s"])
-    # A54: the pull slows to a creep just short of the whole and creeps out onto it at the cut (never a dead stop)
-    end = [f["z"] for t, f in fs if t >= tm["whole_again_s"]]
-    assert all(1.0 - 1e-9 <= z <= M.TOUR["whole_creep_max"] + 1e-9 for z in end)
-    assert all(b <= a + 1e-12 for a, b in zip(end, end[1:]))
+    # the camera law (founder 2026-12-11) supersedes the held whole and the settle: one move at speed, the detail
+    # drawn exactly at its depth on a frame of its own, the pull carried on out onto the whole at the cut
+    assert OV.motion_check(cam, 40.0, HZ)["ok"]
+    assert max(zs) == pytest.approx(cam["bracket"]["segments"][1]["b"]["z"], rel=1e-3)   # reached (it creeps on: A54)
     assert BR.at(cam["bracket"]["segments"], 40.0) == {"z": 1.0, "x": 0.5, "y": 0.5}
     # every frame is inside the picture's own pillarboxed shape: never a pixel beyond the source
     for _, f, src, dst in windows(cam, size, 40.0):
@@ -204,7 +202,8 @@ def test_a_long_whole_hold_is_one_breath(dur):
     assert 0.001 <= math.exp(mean) - 1 <= 0.0015 + 1e-9
     rates = [math.log(b / a) * HZ for a, b in zip(zs, zs[1:])]
     assert max(rates) <= 0.0015 + 1e-4                                # the cruise, never a 1.5%/s push
-    assert rates[0] < max(rates) / 4 and rates[-1] < max(rates) / 4    # eased at both ends (the rostrum curve)
+    med = sorted(rates)[len(rates) // 2]                              # the camera law: at one speed, end to end
+    assert min(rates) > 0.8 * med and max(rates) < 1.2 * med
 
 
 # --------------------------------------------------------------------------
@@ -231,9 +230,11 @@ def test_the_detail_arrives_before_the_subject_at_word_with_the_a43_lead():
     assert tm["anchor"]["at"] == "burned houses" and tm["anchor"]["measured"]
     name_end = next(w["e"] for w in words if w["n"] == "houses")
     assert tm["arrive_s"] + tm["hold_s"] >= name_end - 1e-6          # held through the words
-    # the detail is reached on time: the frame at arrival is at its depth
-    f = OV.framing_at(cam, tm["arrive_s"], 45.0)
-    assert f["z"] == pytest.approx(cam["bracket"]["segments"][1]["b"]["z"], rel=1e-9)
+    # under the camera law the detail is drawn exactly at its depth on a frame of its own, where its travel puts it;
+    # the plan's arrival on the word is kept in the timing, and how far the drawing drifts from it is reported
+    depth = cam["bracket"]["segments"][1]["b"]["z"]
+    assert max(f["z"] for _, f in frames(cam, 45.0)) == pytest.approx(depth, rel=1e-3)
+    assert any(d["planned_s"] == pytest.approx(tm["arrive_s"], abs=0.01) for d in OV.word_drift(cam, 45.0, HZ))
     # a cue too early for the whole and the push keeps whole + creep, saying why
     early = R.still_camera(shot, size, W, H, words=_words("burned houses and more words here", 1.0))
     assert early.get("bracket") is None and "no time around the cue" in early["bracket_why"]

@@ -601,3 +601,74 @@ def test_a_short_shot_pushes_less_deep_rather_than_not_at_all():
     st, how = CG.reveal_arrive_stops((1444, 1487), ASPECT, 8.0, (0.39, 0.09, 0.63, 0.33), 2.26, record=False,
                                      kind="object")
     assert st is not None and CG.PUSH_MIN_Z <= st[-1]["z"] < 2.26 and st[-1]["t"] <= 8.0
+
+
+# --------------------------------------------------------------------------
+# Text-smart camera (founder 2026-12-11: "sitalas picture with caption only focuses on caption?")
+# --------------------------------------------------------------------------
+
+CAPTIONED = {"faces": [], "objects": [],
+             "text": [{"x": 0.05, "y": 0.70 + 0.04 * k, "w": 0.9, "h": 0.025, "score": 0.98} for k in range(6)],
+             "saliency": {"x": 0.1, "y": 0.1, "w": 0.8, "h": 0.8, "concentration": 0.3,
+                          "peaks": [{"x": 0.5, "y": 0.85, "v": 1.0}, {"x": 0.4, "y": 0.3, "v": 0.8}]}}
+
+
+def _rows(film_key, ids):
+    return {row["shot"]["id"]: (row, item, p, tl) for row, item, p, tl in _replay(film_key) if row["shot"]["id"] in ids}
+
+
+def test_nv_sitala_plate_reads_the_drawing_and_never_rests_on_its_caption():
+    """NV 1.1 (S-SHI-1913-SITALA, the 1913 plate with its printed caption): it held at the fill with a quarter of
+    the frame on the caption. Now it reads across the drawing left to right, the caption out of frame throughout;
+    O1 (the Kalighat painting, no caption band) is unchanged; 6.12b's whole-plate sweep ends off its caption."""
+    rows = _rows("nv", {"1.1", "O1", "6.12b"})
+    row, item, p, tl = rows["1.1"]
+    size = tuple(row["kw"]["size"])
+    bands = CG.caption_bands(item, row["measured"])
+    assert len(bands) == 1 and bands[0][1] > 0.6
+    assert p["shot"] == "MOVE" and p["motives"] == ["REVEAL"]
+    assert p["stops"][-1]["x"] > p["stops"][0]["x"]                                  # reading direction
+    for f in (0.0, 0.25, 0.5, 0.75, 1.0):
+        st = CG.interp(p["stops"][0], p["stops"][-1], f)
+        assert CG.caption_share(st, bands, size, ASPECT) <= 0.01
+    lints = {g["rule"]: g for g in CG.grammar_lints(tl, p, authored=False)}
+    assert lints["camera-caption"]["ok"]
+    assert rows["O1"][2]["shot"] == "HOLD" and rows["O1"][2]["stops"][0]["y"] == pytest.approx(0.33)
+    r6, i6, p6, _ = rows["6.12b"]
+    assert CG.caption_share(p6["stops"][-1], CG.caption_bands(i6, r6["measured"]), tuple(r6["kw"]["size"]),
+                            ASPECT) <= CG.CAPTION_IN_REST
+
+
+def test_a_captioned_picture_rests_and_pushes_off_its_caption():
+    p = plan({"class": "painting"}, CAPTIONED, size=(3000, 2400),
+             ws=words([("The", 1.0), ("morning", 1.3), ("was", 1.8), ("clear", 2.0)]))
+    bands = p["text_smart"]["caption_bands"]
+    assert bands and p["text_smart"]["caption_share_end"] <= CG.CAPTION_IN_REST
+    assert all(t["region"] != "text-1" for t in p["named"])
+
+
+def test_a_caption_the_words_name_is_still_a_target():
+    p = plan({"class": "painting"}, CAPTIONED, size=(3000, 2400),
+             ws=words([("The", 1.0), ("caption", 2.0), ("reads", 2.4), ("plainly", 2.8)]))
+    assert p["text_smart"]["named_text"] and p["target"]["kind"] == "text"
+
+
+@pytest.mark.parametrize("cls", ["document", "map"])
+def test_a_documents_or_a_maps_text_is_its_picture_not_a_caption(cls):
+    assert CG.caption_bands({"class": cls}, CAPTIONED) == []
+
+
+def test_a_place_has_a_caption_only_as_a_thin_band_at_its_edge():
+    tall = {"text": [{"x": 0.05, "y": 0.05 + 0.03 * k, "w": 0.9, "h": 0.025} for k in range(12)]}
+    thin = {"text": [{"x": 0.1, "y": 0.90, "w": 0.8, "h": 0.03}, {"x": 0.1, "y": 0.94, "w": 0.8, "h": 0.03}]}
+    assert CG.caption_bands({"class": "place"}, tall) == []                  # a page ledgered as a place
+    assert len(CG.caption_bands({"class": "place"}, thin)) == 1
+
+
+def test_named_text_is_framed_legible_and_read_left_to_right_across_the_films():
+    for fk in ("nv", "rw", "nfa"):
+        for row, item, p, tl in _replay(fk):
+            lints = {g["rule"]: g for g in CG.grammar_lints(tl, p, authored=False)}
+            for rule in ("camera-text-legible", "camera-text-reading"):
+                if rule in lints:
+                    assert lints[rule]["ok"], (fk, row["shot"]["id"], lints[rule]["evidence"])

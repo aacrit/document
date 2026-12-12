@@ -401,7 +401,10 @@ def test_find_opens_whole_and_ends_on_the_extent(georef):
     for lon, lat in ((75.05, 32.05), (76.45, 32.7)):             # the extent is inside the last framing
         x, y = GR.fit(georef).to_px(lon, lat)
         assert src[0] <= x <= src[2] and src[1] <= y <= src[3]
-    assert OV.framing_at(cam, 0.5, 6.0) == cam["path"][0]       # A7: whole until the move begins
+    # A7 with the camera law (founder 2026-12-11: "Never start from still"): the first frame is the whole picture
+    # and the move is under way from it, never a rest on the whole first
+    assert OV.framing_at(cam, 0.0, 6.0, 24) == cam["path"][0]
+    assert OV.framing_at(cam, 1 / 24, 6.0, 24)["z"] > 1.0
 
 
 def test_find_past_the_old_still_cap_is_allowed_up_to_the_scans_own_resolution(georef):
