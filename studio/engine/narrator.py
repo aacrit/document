@@ -62,7 +62,7 @@ from pathlib import Path
 
 LOCK_PATH = Path(__file__).resolve().parents[1] / "kokoro.lock.json"
 WORKER = Path(__file__).resolve().parent / "kokoro_worker.py"
-DEFAULT_MODEL_DIR = Path("D:/document-media/models/kokoro")
+DEFAULT_MODEL_DIR = Path("C:/Users/aacri/document-media-c/models/kokoro")  # DOCUMENT_KOKORO_DIR overrides; D: is failing (2026-10), never a default
 MANIFEST = Path("audio") / "voice.json"
 WORKER_VERSION = 1                  # bump when the worker's output for the same input changes
 # void on air's pace: void--news pipeline/briefing/onair_producer.py at 775cc33 says "0.95 from 2026-09-19 to rev 5;

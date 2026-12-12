@@ -462,7 +462,13 @@ _OPSTATUS = {2: "OK", 0: "Unknown", 53264: "Online"}
 
 def volume_health(letter: str) -> dict | None:
     """``Get-Volume`` health of a drive letter, read without elevation (fsutil's
-    dirty query needs an elevated shell). None when it cannot be read."""
+    dirty query needs an elevated shell). None when it cannot be read.
+
+    Only actually runs when ``VOID_D_DRIVE`` is set to something other than "off" (its
+    default): D: has failed with I/O errors and hung the machine before, so by default
+    nothing probes it at all, not even a quick Get-Volume."""
+    if os.environ.get("VOID_D_DRIVE", "off") == "off":
+        return None
     cmd = f"Get-Volume -DriveLetter {letter} | Select-Object HealthStatus,OperationalStatus | ConvertTo-Json -Compress"
     for exe in ("powershell.exe", "pwsh"):
         if not shutil.which(exe):
@@ -486,7 +492,16 @@ def preflight(out: Path, journal: Journal, *, min_free_gb: float = MIN_FREE_GB, 
               health=volume_health, drive: str | None = None, allow_unverified: bool | None = None) -> dict:
     """Refuse a render that would fill the output drive, or that writes to a D:
     whose volume is not Healthy and OK. An unreadable D: is refused too unless
-    DOCUMENT_ALLOW_UNVERIFIED_DISK=1 (journaled as a human override)."""
+    DOCUMENT_ALLOW_UNVERIFIED_DISK=1 (journaled as a human override).
+
+    When ``out`` itself names D: (no explicit ``drive`` override, as a caller testing the
+    health logic on another drive passes), this refuses before ``_existing``, ``disk_usage``
+    or ``health`` ever touch the drive, unless ``VOID_D_DRIVE`` is set to something other than
+    "off" (its default): D: has failed with I/O errors and hung the machine before."""
+    if drive is None and drive_letter(out) == "D:" and os.environ.get("VOID_D_DRIVE", "off") == "off":
+        raise Refused("output is on D: and VOID_D_DRIVE is off (its default): D: has failed with I/O errors and "
+                      "hung the machine before, so it is never probed; set VOID_D_DRIVE=on to render there, or "
+                      "render to C: instead")
     root = _existing(out)
     drive = drive or root.anchor
     floor = drive_floor_gb(drive, min_free_gb)

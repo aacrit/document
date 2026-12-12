@@ -121,9 +121,9 @@ def test_a_model_off_the_lock_is_never_handed_to_the_worker(tmp_path):
                        prober=probe)
 
 
-def test_the_model_folder_defaults_to_d_and_can_be_overridden(monkeypatch, tmp_path):
+def test_the_model_folder_defaults_to_c_and_can_be_overridden(monkeypatch, tmp_path):
     monkeypatch.delenv("DOCUMENT_KOKORO_DIR", raising=False)
-    assert NR.model_dir().as_posix() == "D:/document-media/models/kokoro"
+    assert NR.model_dir().as_posix() == "C:/Users/aacri/document-media-c/models/kokoro"
     monkeypatch.setenv("DOCUMENT_KOKORO_DIR", str(tmp_path))
     assert NR.model_dir() == tmp_path
 

@@ -2,7 +2,7 @@
 // uploads to the film's folder in R2 with --remote and sources.json last, and
 // a dry run is plain data that never runs a command.
 import { describe, expect, it } from "vitest";
-import { BUCKET, MAX_PUT_BYTES, PACKET_ROOT, UPLOAD_ORDER, captionReview, cropProblems, parseCrop, commandLine, uploadsCaptions, gopFrames, rateProblems, videoKbps, webEncodeArgs, dirtyVerdict, driveOf, driveProblems, parseArgs, planRelease, readLedgers, posterSource, localPathProblems, placeholderProblems, finalProblems, runCheck, dryRunFinal, sha256, sha256Stream } from "../scripts/release-film.mjs";
+import { BUCKET, MAX_PUT_BYTES, PACKET_ROOT, UPLOAD_ORDER, captionReview, cropProblems, parseCrop, commandLine, uploadsCaptions, gopFrames, rateProblems, videoKbps, webEncodeArgs, dirtyVerdict, driveOf, driveProblems, dDriveProbingEnabled, parseArgs, planRelease, readLedgers, posterSource, localPathProblems, placeholderProblems, finalProblems, runCheck, dryRunFinal, sha256, sha256Stream } from "../scripts/release-film.mjs";
 import { localPathFindings } from "../scripts/lib/local-paths.mjs";
 import { mkdtempSync, readFileSync, writeFileSync as wfs, mkdirSync as mkd } from "node:fs";
 import { tmpdir } from "node:os";
@@ -246,29 +246,41 @@ describe("release-film", () => {
     expect(withT.files.some((f) => /trailer\.mp4$/.test(f))).toBe(true);
   });
 
-  it("puts the packet under D:/document-media/web-packet/<slug> unless --out says otherwise", () => {
-    expect(PACKET_ROOT).toBe("D:/document-media/web-packet");
+  it("puts the packet under C:/Users/aacri/document-media-c/web-packet/<slug> unless --out or DOCUMENT_PACKET_ROOT says otherwise", () => {
+    expect(PACKET_ROOT).toBe("C:/Users/aacri/document-media-c/web-packet");
     const norm = (x: string) => x.split("\\").join("/");
-    expect(norm((planRelease(parseArgs(["r/master.mp4"]), tools) as { out: string }).out).endsWith("document-media/web-packet/partition-of-india")).toBe(true);
+    expect(norm((planRelease(parseArgs(["r/master.mp4"]), tools) as { out: string }).out).endsWith("document-media-c/web-packet/partition-of-india")).toBe(true);
     expect(norm((planRelease(parseArgs(["r/master.mp4", "--out", "elsewhere/p"]), tools) as { out: string }).out).endsWith("elsewhere/p")).toBe(true);
   });
 
-  it("refuses to write to D: when it is dirty or the query fails, and writes when it is clean", () => {
+  it("never probes D: by default; VOID_D_DRIVE must opt in before anything touches the drive", () => {
+    expect(dDriveProbingEnabled({})).toBe(false);
+    expect(dDriveProbingEnabled({ VOID_D_DRIVE: "off" })).toBe(false);
+    expect(dDriveProbingEnabled({ VOID_D_DRIVE: "on" })).toBe(true);
+    let asked = 0;
+    const neverRun = () => { asked++; return { status: 0, stdout: "Volume - D: is NOT Dirty" }; };
+    expect(driveProblems(["D:/p", "D:/r"], neverRun, {})).toEqual([]);
+    expect(driveProblems(["D:/p", "D:/r"], neverRun, { VOID_D_DRIVE: "off" })).toEqual([]);
+    expect(asked).toBe(0);
+  });
+
+  it("refuses to write to D: when it is dirty or the query fails, and writes when it is clean, once VOID_D_DRIVE=on", () => {
     expect(dirtyVerdict(0, "Volume - D: is NOT Dirty").ok).toBe(true);
     expect(dirtyVerdict(0, "Volume - D: is Dirty").ok).toBe(false);
     expect(dirtyVerdict(1, "Error:  Access is denied.").ok).toBe(false);
     expect(dirtyVerdict(0, "").ok).toBe(false);
     expect(driveOf("D:/document-media/x", "win32")).toBe("D:");
     expect(driveOf("/tmp/x", "linux")).toBeNull();
+    const env = { VOID_D_DRIVE: "on" };
     if (process.platform === "win32") {
       const clean = () => ({ status: 0, stdout: "Volume - D: is NOT Dirty" });
       const dirty = () => ({ status: 0, stdout: "Volume - D: is Dirty" });
       const failed = () => ({ status: null, error: new Error("spawn fsutil ENOENT"), stdout: "" });
-      expect(driveProblems(["D:/p", "D:/r"], clean)).toEqual([]);
-      expect(driveProblems(["D:/p"], dirty)[0]).toMatch(/refusing to write to D:.*dirty/);
-      expect(driveProblems(["D:/p"], failed)[0]).toMatch(/refusing to write to D:.*failed/);
+      expect(driveProblems(["D:/p", "D:/r"], clean, env)).toEqual([]);
+      expect(driveProblems(["D:/p"], dirty, env)[0]).toMatch(/refusing to write to D:.*dirty/);
+      expect(driveProblems(["D:/p"], failed, env)[0]).toMatch(/refusing to write to D:.*failed/);
       let asked = 0;
-      expect(driveProblems(["C:/p"], () => (asked++, dirty()))).toEqual([]);
+      expect(driveProblems(["C:/p"], () => (asked++, dirty()), env)).toEqual([]);
       expect(asked).toBe(0);
     }
   });
