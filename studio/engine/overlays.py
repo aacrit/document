@@ -351,8 +351,21 @@ def law_table(cam: dict, dur: float) -> list[dict]:
         cum = [0.0]
         for f0, f1 in zip(fs, fs[1:]):
             cum.append(cum[-1] + _step(f0, f1))
+        anchors = _anchors(fs, cum)
+        # a tour's own stops (the planner's framings: a sweep's far end, a rest on a face) are anchors whatever their
+        # speed profile, so the law always draws them; NFA 5.25 (2026-12-12): a slow sweep's end, then a push, was
+        # neither a dip nor a slow stretch, and without it the whole picture was never shown (A7)
+        tour = cam.get("tour") or {}
+        for st in tour.get("stops") or []:
+            t = float(st.get("t", -1.0))
+            if a + eps < t < b - eps:
+                # the first sample at or after the stop: where the plan has arrived (a nearer sample before it
+                # would stop the law short of a sweep's end)
+                k = next(i for i in range(len(ts)) if ts[i] >= t - 1e-9)
+                if 0 < k < len(ts) - 1 and cum[k] - cum[0] > LAW_STILL_EPS and cum[-1] - cum[k] > LAW_STILL_EPS:
+                    anchors.append(k)
         pieces.append({"a": a, "b": b, "ts": ts, "fs": fs, "cum": cum, "moves": cum[-1] > LAW_STILL_EPS,
-                       "anchors": _anchors(fs, cum)})
+                       "anchors": sorted(set(anchors))})
     if len(_LAW_CACHE) > 4096:
         _LAW_CACHE.clear()
     _LAW_CACHE[key] = (cam, pieces)
