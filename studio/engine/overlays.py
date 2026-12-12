@@ -225,7 +225,7 @@ LAW_SAMPLES_HZ = 120.0               # the planned path read this finely before 
 LAW_STILL_EPS = 1e-4                 # a piece that travels less than this (window widths + log zoom) is static
 LAW_SLOW_RATIO = 0.35               # a planned stretch slower than this share of the path's median step is a stop
 LAW_STOP_RATIO = 0.15               # a local minimum of the planned step under this share of its median is a stop
-LAW_MERGE_SHARE = 0.0               # stops are merged only at the same travel: each is a framing the plan showed
+LAW_MERGE_SHARE = 0.001             # two stops closer than this share of the travel are one (a momentary hold)
 LAW_SLOW_MIN_S = 0.25               # ... when it lasts at least this long in the plan
 _LAW_CACHE: dict = {}                # (id(cam), dur) -> (cam, pieces): each camera's re-timed table, read once
 
@@ -359,30 +359,112 @@ def law_table(cam: dict, dur: float) -> list[dict]:
     return pieces
 
 
+LAW_LEG_FLOOR = 0.4                  # a leg never runs under this share of its faster neighbour's speed (CoS 2026-12-11)
+
+
 def _anchor_positions(pc: dict, fps: float | None) -> tuple[list[float], float, float]:
-    """Where each stop is drawn: the piece is one move at one speed (the law: a move already at speed before the in
-    point and still at speed after the out point, sampled inside), so each stop falls where its travel puts it; with
-    ``fps`` it is snapped to the nearest frame, strictly in order, so the framing the plan stopped on is drawn
-    exactly. A stop the plan anchored to a word now arrives near it, by travel, not on it (the law's price; the
-    reviewer item ``camera-word-drift`` reports how far). Returns (positions, origin, unit): position p is shot
-    time origin + p * unit."""
-    D = pc["cum"][-1]
-    ds = [pc["cum"][i] for i in pc["anchors"]]
-    if not fps:
-        span = pc["b"] - pc["a"]
-        return [span * d / D for d in ds], pc["a"], 1.0
-    first = math.ceil(pc["a"] * fps - 1e-6)
-    last = math.ceil(pc["b"] * fps - 1e-6) - 1             # the frames whose time lies in [a, b)
-    n = max(1, last - first)
-    pos = [round(n * d / D) for d in ds]
-    pos[0], pos[-1] = 0, n
-    for k in range(1, len(pos)):                           # at least a frame apart, in order
-        pos[k] = max(pos[k], pos[k - 1] + 1)
-    for k in range(len(pos) - 2, 0, -1):
-        pos[k] = min(pos[k], pos[k + 1] - 1)
-    if any(b2 <= a2 for a2, b2 in zip(pos, pos[1:])):      # more stops than frames: spread by travel alone
-        pos = [n * d / D for d in ds]
-    return [float(p) for p in pos], first / fps, 1.0 / fps
+    """Where each kept stop is drawn (``_placed``), with the stops it keeps: see ``_placed``."""
+    pos, origin, unit, _ = _placed(pc, fps)
+    return pos, origin, unit
+
+
+def _placed(pc: dict, fps: float | None) -> tuple[list[float], float, float, list[int]]:
+    """``_place`` over the piece's stops, dropping an interior stop whose leg would have to be shorter than a frame
+    to run at LAW_LEG_FLOOR of its neighbour (a sub-frame settle nobody sees), until every leg holds the floor.
+    Returns (positions, origin, unit, the stops kept)."""
+    keep = list(pc["anchors"])
+    while True:
+        pos, origin, unit = _place([pc["ts"][i] for i in keep], [pc["cum"][i] for i in keep], pc, fps)
+        if not fps or len(keep) <= 2:
+            return pos, origin, unit, keep
+        ds = [pc["cum"][i] for i in keep]
+        v = [(ds[k + 1] - ds[k]) / (pos[k + 1] - pos[k]) for k in range(len(pos) - 1)]
+        drop = None
+        for k in range(len(v)):
+            nb = max([v[j] for j in (k - 1, k + 1) if 0 <= j < len(v)] or [0.0])
+            if v[k] < LAW_LEG_FLOOR * nb - 1e-12 and pos[k + 1] - pos[k] <= 1.0 + 1e-9:
+                drop = k + 1 if k + 1 < len(keep) - 1 else k      # the micro-leg's interior end
+                break
+        if drop is None or drop == 0 or drop == len(keep) - 1:
+            return pos, origin, unit, keep
+        keep.pop(drop)
+
+
+def _place(ts: list[float], ds: list[float], pc: dict, fps: float | None) -> tuple[list[float], float, float]:
+    """Where each stop is drawn: at its planned time, so a stop anchored to a narration word arrives on it (A41, A43;
+    CoS ruling 2026-12-11: word arrival kept, per-leg speeds), with ``fps`` snapped to its nearest frame, strictly in
+    order, the piece's first and last frames its ends. A leg slower than LAW_LEG_FLOOR of a neighbour gives time to
+    that neighbour until it is not (the only drift from a word). Returns (positions, origin, unit): position p is
+    shot time origin + p * unit."""
+    if fps:
+        first = math.ceil(pc["a"] * fps - 1e-6)
+        last = math.ceil(pc["b"] * fps - 1e-6) - 1             # the frames whose time lies in [a, b)
+        n = max(1, last - first)
+        origin, unit = first / fps, 1.0 / fps
+    else:
+        n, origin, unit = pc["b"] - pc["a"], pc["a"], 1.0
+    pos = [min(float(n), max(0.0, (t - origin) / unit)) for t in ts]
+    pos[0], pos[-1] = 0.0, float(n)
+    m = len(pos)
+    for _ in range(4 * m):                                 # the leg-speed floor: time moves from a fast leg to a slow one
+        changed = False
+        h = [pos[k + 1] - pos[k] for k in range(m - 1)]
+        v = [(ds[k + 1] - ds[k]) / h[k] if h[k] > 0 else math.inf for k in range(m - 1)]
+        for k in range(m - 1):
+            for j in (k - 1, k + 1):
+                if 0 <= j < m - 1 and v[j] < math.inf and v[k] < LAW_LEG_FLOOR * v[j] - 1e-12:
+                    want = (ds[k + 1] - ds[k]) / (LAW_LEG_FLOOR * v[j])
+                    shift = h[k] - want                    # leg k shortened to run at the floor, leg j lengthened
+                    if j == k + 1:
+                        pos[k + 1] -= shift
+                    else:
+                        pos[k] += shift
+                    changed = True
+                    break
+            if changed:
+                break
+        if not changed:
+            break
+    if fps:
+        pos = [float(round(q)) for q in pos]
+        pos[0], pos[-1] = 0.0, float(n)
+        for k in range(1, m):                              # at least a frame apart, in order
+            pos[k] = max(pos[k], pos[k - 1] + 1)
+        for k in range(m - 2, 0, -1):
+            pos[k] = min(pos[k], pos[k + 1] - 1)
+        if any(b2 <= a2 for a2, b2 in zip(pos, pos[1:])):  # more stops than frames: spread by travel alone
+            D = ds[-1]
+            pos = [n * d / D for d in ds]
+    return pos, origin, unit
+
+
+def _pchip_slopes(pos: list[float], ds: list[float]) -> list[float]:
+    """Fritsch-Carlson slopes of the travel through the stops: the speed is continuous (no jerk at a stop), never
+    negative, and at each end the end leg's own speed (already moving at the in and out points)."""
+    m = len(pos)
+    h = [pos[k + 1] - pos[k] for k in range(m - 1)]
+    sl = [(ds[k + 1] - ds[k]) / h[k] for k in range(m - 1)]
+    if m == 2:
+        return [sl[0], sl[0]]
+    out = [sl[0]]
+    for k in range(1, m - 1):
+        a, b = sl[k - 1], sl[k]
+        if a <= 0 or b <= 0:
+            out.append(0.0)
+        else:
+            w1, w2 = 2 * h[k] + h[k - 1], h[k] + 2 * h[k - 1]
+            out.append((w1 + w2) / (w1 / a + w2 / b))
+    out.append(sl[-1])
+    return out
+
+
+def _travel_at(pos: list[float], ds: list[float], slopes: list[float], phi: float) -> float:
+    k = max(0, min(len(pos) - 2, next((j for j in range(len(pos) - 1) if phi <= pos[j + 1]), len(pos) - 2)))
+    h = pos[k + 1] - pos[k]
+    u = (phi - pos[k]) / h if h > 0 else 0.0
+    u2, u3 = u * u, u * u * u
+    return ((2 * u3 - 3 * u2 + 1) * ds[k] + (u3 - 2 * u2 + u) * h * slopes[k]
+            + (-2 * u3 + 3 * u2) * ds[k + 1] + (u3 - u2) * h * slopes[k + 1])
 
 
 def word_drift(cam: dict, dur: float, fps: float | None = None) -> list[dict]:
@@ -391,8 +473,8 @@ def word_drift(cam: dict, dur: float, fps: float | None = None) -> list[dict]:
     for pc in law_table(cam, dur):
         if not pc["moves"]:
             continue
-        pos, origin, unit = _anchor_positions(pc, fps or cam.get("fps"))
-        for i, p in zip(pc["anchors"], pos):
+        pos, origin, unit, keep = _placed(pc, fps or cam.get("fps"))
+        for i, p in zip(keep, pos):
             planned, drawn = pc["ts"][i], origin + p * unit
             out.append({"planned_s": round(planned, 3), "drawn_s": round(drawn, 3), "drift_s": round(drawn - planned, 3)})
     return out
@@ -409,11 +491,10 @@ def framing_at(cam: dict, t: float, dur: float, fps: float | None = None) -> dic
     pc = next((p for p in pieces if p["a"] - 1e-9 <= t < p["b"]), pieces[-1])
     if not pc["moves"]:
         return dict(pc["fs"][0])
-    pos, origin, unit = _anchor_positions(pc, fps or cam.get("fps"))
+    pos, origin, unit, keep = _placed(pc, fps or cam.get("fps"))
+    ds = [pc["cum"][i] for i in keep]
     phi = min(max((t - origin) / unit, pos[0]), pos[-1])
-    k = max(0, min(len(pos) - 2, next((j for j in range(len(pos) - 1) if phi <= pos[j + 1]), len(pos) - 2)))
-    ca, cb = pc["cum"][pc["anchors"][k]], pc["cum"][pc["anchors"][k + 1]]
-    target = ca + (cb - ca) * (phi - pos[k]) / (pos[k + 1] - pos[k])
+    target = min(max(_travel_at(pos, ds, _pchip_slopes(pos, ds), phi), 0.0), ds[-1])
     cum, fs = pc["cum"], pc["fs"]
     lo, hi = 0, len(cum) - 1
     while hi - lo > 1:                                  # the sample interval whose travel holds the target
@@ -453,12 +534,19 @@ def motion_check(cam: dict, dur: float, fps: float, *, ease_ratio: float = 0.5, 
         # a visible ease is sustained: two slow frames together at an end, or its first (last) three frames averaging
         # under 0.6 of the median; one slow frame (a planned stop a frame from the cut, 1/24 s) is not an ease
         eased = []
-        for side in (steps[:3], steps[-3:][::-1]):          # the piece runs at one speed: each end against it
-            if med > 0 and len(side) >= 2 and ((side[0] < ease_ratio * med and side[1] < ease_ratio * med)
-                                               or sum(side) / len(side) < 0.6 * med):
-                eased.append([round(x / med, 3) for x in side])
-        inner = steps[2:-2]
-        rests = sum(1 for a2, b2 in zip(inner, inner[1:]) if med > 0 and a2 < rest_ratio * med and b2 < rest_ratio * med)
+        for seq in (steps, steps[::-1]):                   # each end against its own leg's speed just inside it
+            side, cruise = seq[:3], seq[3:12]
+            ref = sorted(cruise)[len(cruise) // 2] if cruise else med
+            if ref > 0 and len(side) >= 2 and ((side[0] < ease_ratio * ref and side[1] < ease_ratio * ref)
+                                               or sum(side) / len(side) < 0.6 * ref):
+                eased.append([round(x / ref, 3) for x in side])
+        rests = 0
+        w = max(3, int(round(fps)))                        # a rest: two frames together near zero for their second
+        for k in range(2, len(steps) - 3):
+            near = steps[max(0, k - w):k + w + 1]
+            ref = max(near) if near else 0.0
+            if ref > 0 and steps[k] < rest_ratio * ref and steps[k + 1] < rest_ratio * ref:
+                rests += 1
         out.append({"from_s": round(pc["a"], 3), "to_s": round(pc["b"], 3), "moves": True, "ok": not eased and not rests,
                     "end_step_ratios": [round(x / med, 3) for x in ends] if med > 0 else None,
                     "eased_ends": eased, "rest_frames": rests})
