@@ -242,7 +242,18 @@ def _finish(film, route, export, edits, drp, resolve_version, journal) -> dict:
     want = stems_programme(route, sj)
     fps = R.fps_of(plan)
     nw = min(len(audio), len(want)) // int(WINDOW_S * R.AUDIO_RATE)
-    skip = edited_windows(edits, fps, nw)
+    from studio.engine import reels as RL
+    reel_spans = RL.enabled_spans(edits, sj)            # an enabled reel track is a declared founder edit (2026-12-12)
+    skip = edited_windows({"spans": ((edits or {}).get("spans") or []) + reel_spans}, fps, nw)
+    for sp in reel_spans:
+        a_, b_ = int(sp["start_frame"] / fps * R.AUDIO_RATE), int(sp["end_frame"] / fps * R.AUDIO_RATE)
+        seg = audio[a_:b_]
+        rms = float(np.sqrt(np.mean(seg.astype(np.float64) ** 2))) if len(seg) else 0.0
+        journal.lint("reel-enabled", True, stage="finish", phase="post-render", severity="warn", unit=sp["shot"],
+                     grammar="A60 (archival), founder 2026-12-12",
+                     evidence=dict(sp, export_rms_dbfs=round(20 * math.log10(max(rms, 1e-12)), 1),
+                                   note="the founder enabled this reel's own sound: its span is not nulled; the score "
+                                        "stays as placed (A60's archival windows are the founder's to judge here)"))
     nt = null_test(audio, want, skip)
     len_ok = abs(len(audio) - len(want)) <= int(R.AUDIO_RATE / fps)
     ok = len_ok and nt["n_outside"] == 0
