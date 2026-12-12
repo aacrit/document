@@ -92,6 +92,7 @@ from studio.engine import disclosure as DS
 from studio.engine import levels as LV
 from studio.engine import maps as MP
 from studio.engine import motion as M
+from studio.engine import footer as FT
 from studio.engine import overlays as OV
 from studio.engine import policy as POL
 from studio.engine import score as SC
@@ -1848,6 +1849,42 @@ def fill_camera(shot: dict, size: tuple[float, float], W: int, H: int, *, max_up
 
 TOUR_WPS = 2.6                      # words a second, to place a line with no take yet (the pilot narrator's pace)
 ML_UPSCALERS_OFF = (None, False, "", "none", "lanczos", "bicubic", "bilinear", "plain")
+
+
+def speaker_footers(lint, play: dict, film: Path, lines: list[dict], speakers: dict, lower_thirds: list[dict],
+                    overlays: list[dict], *, draft: bool = False) -> list[dict]:
+    """The founder's ruling of 2026-12-11 (``studio.engine.footer``): every speaker lower third whose voice plays on
+    past it leaves its name as a small footer until the voice ends, and on a voice longer than 20 s comes back in
+    full every 15 to 20 s on a pause in the words. The recurrences are appended to ``lower_thirds`` (each one a
+    lower third of its own, with ``recur_of``); returns the footers. ``voice-named`` (blocking on a final render):
+    no stretch of a named voice goes more than 20 s without its name on screen."""
+    tl = tour_lines(play, film)
+    by_id = {ln.get("id"): ln for ln in lines}
+    voices = []
+    for v in tl:
+        if v["kind"] == "narration":
+            continue
+        sp = (by_id.get(v["id"]) or {}).get("speaker")
+        name = (speakers.get(sp) or {}).get("name", sp)
+        if name:
+            voices.append({"id": v["id"], "name": _ws(str(name)), "start": v["start"], "end": v["start"] + v["dur"]})
+    words = [w for w in T.shot_words([v for v in tl if v["kind"] != "narration"], 0.0, 1e9)]
+    busy = [(o["start"], o["end"]) for o in overlays]
+    own = [lt for lt in lower_thirds if lt["kind"] == "speaker"]
+    rec, foot, named = FT.plan(own, voices, words, exit_s=M.LT["exit"], busy=busy)
+    lower_thirds += rec
+    lower_thirds.sort(key=lambda lt: (lt["start"], lt["id"]))
+    for nm in named:
+        gap = FT.unnamed(nm["start"], nm["end"], nm["spans"])
+        ok = gap <= FT.UNNAMED_MAX_S + 1e-6
+        lint("voice-named", ok, unit=nm["lower_third"], severity="warn" if draft else "block",
+             grammar="9, A16 (founder 2026-12-11: the footer)",
+             evidence={"name": nm["name"], "voice_s": [round(nm["start"], 3), round(nm["end"], 3)],
+                       "longest_unnamed_s": round(gap, 3), "max_s": FT.UNNAMED_MAX_S, "lines": nm["lines"],
+                       "recurrences": [r["start"] for r in rec if r.get("recur_of") == nm["lower_third"]],
+                       "fix": None if ok else "the voice runs on unnamed: free the screen for its footer (an overlay "
+                       "or another lower third sits over it), or split the voice"})
+    return foot
 
 
 def tour_lines(play: dict, film: Path) -> list[dict]:
@@ -4036,6 +4073,7 @@ def build_plan(film: Path, *, W: int, H: int, burn_subtitles: bool, journal: Jou
         tv_problems, tv_ev = NR.manifest_problems(film, lines, nv_declared)
         lint("narrator-takes-voiced", not tv_problems, unit="narrator", grammar="A57",
              evidence=dict(tv_ev, problems=tv_problems[:20], refused=len(tv_problems)))
+    footers = speaker_footers(lint, play, film, lines, speakers, lower_thirds, overlays, draft=draft)
     if lint_fail:
         raise Refused("lint failed: " + "; ".join(lint_fail))
     card_spans = [(s["f0"] / fps, s["f1"] / fps) for s in shots if s["mark"] == "CARD"]
@@ -4071,6 +4109,8 @@ def build_plan(film: Path, *, W: int, H: int, burn_subtitles: bool, journal: Jou
         "voices_credit": CA.voices_credit(play, CA.load()),
         "runtime_target_s": play.get("runtime_target_s"),
         "lower_thirds": lower_thirds, "overlays": overlays, "subtitles": subs, "burn_subtitles": burn_subtitles,
+        # the speaker footer (founder ruling 2026-12-11): the name stays small while its voice plays (footer.py)
+        "footers": footers, "reduced_motion": bool(play.get("reduced_motion")),
         # A40: a title's entry is the class it ends on, with no label of ours (its own are in the master or drawn
         # from its timeline), so the next shot's glyph crossfades from what the screen shows
         "marks": [{"start": s["f0"] / fps, "cls": s["_title"]["out_class"], "detail": s["detail"], "label": "", "year": None,
@@ -5074,6 +5114,13 @@ def draw_overlays(rgba: Image.Image, plan: dict, pics, f: int, i: int, probe: di
             rgba = M.lower_third_frame(rgba, t, start=lt["start"], end=lt["end"], lines=lt["lines"], fonts=pics.fonts,
                                        kind=lt["kind"], flag=lt["flag"], wash=lt.get("wash"))
             lt_top = M.lower_third_top(pics.L, lt["lines"], pics.fonts, kind=lt["kind"], flag=lt["flag"])
+    for ft in plan.get("footers") or []:
+        if ft["start"] <= t < ft["end"]:
+            rgba = M.footer_frame(rgba, t, start=ft["start"], end=ft["end"], name=ft["name"], fonts=pics.fonts,
+                                  shrink_from=(ft["lines"], ft["kind"], ft["flag"]) if ft["shrink"] else None,
+                                  reduced=bool(plan.get("reduced_motion")))
+            top_ = M.footer_top(pics.L, ft["name"], pics.fonts)
+            lt_top = top_ if lt_top is None else min(lt_top, top_)
     for o in plan["overlays"]:
         if o["start"] <= t < o["end"]:
             rgba = M.overlay_frame(rgba, t, start=o["start"], end=o["end"], text=o["text"], fonts=pics.fonts)
@@ -10618,6 +10665,9 @@ def shot_key(plan: dict, i: int, asset_hash: dict, env_key: dict | None = None) 
     }
     if (plan.get("card_fills") or {}).get("texts"):  # A25 refined: filled numbers on a card are drawn (A56: statements are not)
         rec["card_fills"] = plan["card_fills"]["values"]
+    fts = [ft for ft in plan.get("footers") or [] if ft["start"] < t1 and ft["end"] > t0]
+    if fts:                                          # the speaker footer: only a shot it is drawn over changes key
+        rec["footers"] = [fts, bool(plan.get("reduced_motion"))]
     return hashlib.sha256(json.dumps(rec, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 

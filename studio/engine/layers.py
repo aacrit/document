@@ -317,7 +317,8 @@ def overlay_busy(plan: dict, f: int) -> bool:
     """A frame whose overlay carries a wide wash or text: a lower third, a text
     overlay or a burned subtitle is up."""
     t = f / plan["fps"]
-    return any(x["start"] <= t < x["end"] for k in ("lower_thirds", "overlays", "subtitles") for x in plan.get(k) or [])
+    return any(x["start"] <= t < x["end"] for k in ("lower_thirds", "overlays", "subtitles", "footers")
+               for x in plan.get(k) or [])
 
 
 def _plates_bytes(plan: dict, specs: list[dict]) -> int:
@@ -733,6 +734,7 @@ def probe_overlay_frame(plan: dict, rgba: np.ndarray, f: int, i: int, bare_rgba)
 
 
 OVERLAY_PLAN_KEYS = ("W", "H", "fps", "fps_rate", "frames", "shots", "lower_thirds", "overlays", "subtitles", "marks",
+                     "footers", "reduced_motion",
                      "wm_start", "card_spans")
 
 
