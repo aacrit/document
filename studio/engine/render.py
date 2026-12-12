@@ -10681,7 +10681,8 @@ def render(film: Path | str, out: Path | str | None = None, *, height: int = 108
            encode_preset: str = "slow", draft: bool = False, fit_voices_opt: bool = False, audio_only: bool = False,
            until_s: float | None = None, shots: str | tuple | None = None, journal: Journal | None = None,
            write_stems: bool = False, write_layers: bool = False, mono: bool = False,
-           remix: Path | str | None = None, no_master: bool = False, use_fitted: bool = False) -> dict:
+           remix: Path | str | None = None, no_master: bool = False, use_fitted: bool = False,
+           adopt_sound: bool = False) -> dict:
     film = Path(film).resolve()
     out = Path(out).resolve() if out else film / "out"
     W, H = frame_size(height)
@@ -10916,36 +10917,53 @@ def render(film: Path | str, out: Path | str | None = None, *, height: int = 108
         journal.stage("assembly", "start")
         work = run_dir / "work"
         work.mkdir(parents=True, exist_ok=True)
-        bus_capture: dict | None = {} if write_stems else None
-        sides: dict | None = None if mono else {}      # A58: the stereo programme, unless --mono
-        with journal.unit("assembly", "mix", size={"driver": "seconds", "value": round(plan["duration_s"], 3)}) as u:
-            stems: dict = {}
-            mix, placed = build_mix(plan, film, journal, draft=draft, work=work, stems=stems, bus_capture=bus_capture,
-                                    sides=sides)
-            import soundfile as sf
-            programme = mix if mono else ST.from_ms(mix, sides["side"])
-            sf.write(str(work / "mix.wav"), programme, AUDIO_RATE, subtype="FLOAT")
-            u.extra.update(placed=placed, audio="mono" if mono else "stereo")
-        journal.artifact("assembly", work / "mix.wav", unit="mix", role="mix")
-        if mono:
-            journal.decision("assembly", "the programme is mono (--mono)", "A58: --mono is the fallback; the mix is the "
-                             "mono programme every lint judges, written as one channel, and the master's sound is mono",
-                             unit="mix")
-            st_refusals = []
-        else:
-            st_refusals = stereo_lints(journal, plan, programme, sides, placed, draft=advisory)
-        del programme
-        if st_refusals:
-            raise Refused(f"stereo (pre-flight): {'; '.join(st_refusals)} (GRAMMAR A58; render with --draft to accept "
-                          "it, or --mono)")
-        share_refusals = sound_lints(journal, plan, mix, placed, draft=draft)
-        if share_refusals:
-            raise Refused(f"voice shares (pre-flight): {'; '.join(share_refusals)} (GRAMMAR 6.1; render with --draft to accept it)")
-        score_refusals = score_lints(journal, plan, stems, draft=advisory)
-        del stems
-        if score_refusals:
-            raise Refused(f"score standard (pre-flight): {'; '.join(score_refusals)} (GRAMMAR 8.5, A29; render with --draft "
-                          "to accept it)")
+        # Surgical first, for sound (CoS 2026-12-12): a route run whose sound inputs are unchanged reuses its stems and
+        # skips the mix, its lints (they judged these same inputs), the loudness pass and the stems (soundcache.py)
+        from studio.engine import soundcache as SNDC
+        cache = None
+        skey = None
+        if no_master and write_stems and not span and remix is None and not check:   # a route run is audio-only inside
+            skey = SNDC.sound_key(plan, film)              # before the mix annotates the plan
+            cache, why = SNDC.reuse(run_dir, plan, film, key=skey)
+            if cache is None and adopt_sound:
+                cache, why = SNDC.adopt(run_dir, plan, film, journal.dir, key=skey)
+            journal.decision("assembly", ("SURGICAL: the sound is reused, not re-mixed" if cache else
+                                          "the sound is mixed (no reusable sound cache)"),
+                             why, unit="mix", evidence={"cache_run": (cache or {}).get("run")})
+        if cache is not None:
+            placed, loud = cache["placed"], cache["loud"]
+            sides = None
+        if cache is None:
+            bus_capture: dict | None = {} if write_stems else None
+            sides: dict | None = None if mono else {}      # A58: the stereo programme, unless --mono
+            with journal.unit("assembly", "mix", size={"driver": "seconds", "value": round(plan["duration_s"], 3)}) as u:
+                stems: dict = {}
+                mix, placed = build_mix(plan, film, journal, draft=draft, work=work, stems=stems, bus_capture=bus_capture,
+                                        sides=sides)
+                import soundfile as sf
+                programme = mix if mono else ST.from_ms(mix, sides["side"])
+                sf.write(str(work / "mix.wav"), programme, AUDIO_RATE, subtype="FLOAT")
+                u.extra.update(placed=placed, audio="mono" if mono else "stereo")
+            journal.artifact("assembly", work / "mix.wav", unit="mix", role="mix")
+            if mono:
+                journal.decision("assembly", "the programme is mono (--mono)", "A58: --mono is the fallback; the mix is the "
+                                 "mono programme every lint judges, written as one channel, and the master's sound is mono",
+                                 unit="mix")
+                st_refusals = []
+            else:
+                st_refusals = stereo_lints(journal, plan, programme, sides, placed, draft=advisory)
+            del programme
+            if st_refusals:
+                raise Refused(f"stereo (pre-flight): {'; '.join(st_refusals)} (GRAMMAR A58; render with --draft to accept "
+                              "it, or --mono)")
+            share_refusals = sound_lints(journal, plan, mix, placed, draft=draft)
+            if share_refusals:
+                raise Refused(f"voice shares (pre-flight): {'; '.join(share_refusals)} (GRAMMAR 6.1; render with --draft to accept it)")
+            score_refusals = score_lints(journal, plan, stems, draft=advisory)
+            del stems
+            if score_refusals:
+                raise Refused(f"score standard (pre-flight): {'; '.join(score_refusals)} (GRAMMAR 8.5, A29; render with --draft "
+                              "to accept it)")
         fill_cards(plan, shortfall_values(plan, placed), journal)
         fill_refusals = card_fill_lints(journal, plan)
         if fill_refusals:
@@ -10963,22 +10981,25 @@ def render(film: Path | str, out: Path | str | None = None, *, height: int = 108
             raise Refused(f"still holds (pre-flight): {'; '.join(hold_refusals)} (GRAMMAR 7.2, A9, A20(a); "
                           "render with --draft to accept it)")
         journal.event("unit", "assembly", "mix", lens="narration", status="info", lines=placed["lines"], peaks=None)
-        with journal.unit("assembly", "loudness", size={"driver": "seconds", "value": round(plan["duration_s"], 3)},
-                          settings={"I": TARGET_LUFS, "TP": TARGET_TP, "LRA_min": TARGET_LRA, "linear": True,
-                                    "limiter": {"oversample": LIMIT_OVERSAMPLE, "margin_db": LIMIT_MARGIN_DB}}) as u:
-            loud = loudnorm(work / "mix.wav", work / "mix-norm.wav")
-            u.extra.update(loudness=loud)
-        if loud.get("limiter"):
-            journal.artifact("assembly", loud["limiter"]["file"], unit="loudness", role="mix-limited")
-        journal.artifact("assembly", work / "mix-norm.wav", unit="loudness", role="mix-normalised")
-        if write_stems:
-            # --stems (loom Phase 2a): additive only, after the loudness pass so the manifest can carry the
-            # programme gain after the mix the buses reproduce, and whether the master limiter ran.
-            if no_master:                    # the Resolve route: the final mix as placeable files (resolvestems.py)
-                from studio.engine import resolvestems as RS
-                RS.write(run_dir, plan, bus_capture, sides, loud, journal, min_free_gb=min_free_gb, draft=draft)
-            else:
-                write_stem_files(run_dir, bus_capture, loud, journal, min_free_gb=min_free_gb, sides=sides)
+        if cache is None:
+            with journal.unit("assembly", "loudness", size={"driver": "seconds", "value": round(plan["duration_s"], 3)},
+                              settings={"I": TARGET_LUFS, "TP": TARGET_TP, "LRA_min": TARGET_LRA, "linear": True,
+                                        "limiter": {"oversample": LIMIT_OVERSAMPLE, "margin_db": LIMIT_MARGIN_DB}}) as u:
+                loud = loudnorm(work / "mix.wav", work / "mix-norm.wav")
+                u.extra.update(loudness=loud)
+            if loud.get("limiter"):
+                journal.artifact("assembly", loud["limiter"]["file"], unit="loudness", role="mix-limited")
+            journal.artifact("assembly", work / "mix-norm.wav", unit="loudness", role="mix-normalised")
+            if write_stems:
+                # --stems (loom Phase 2a): additive only, after the loudness pass so the manifest can carry the
+                # programme gain after the mix the buses reproduce, and whether the master limiter ran.
+                if no_master:                    # the Resolve route: the final mix as placeable files (resolvestems.py)
+                    from studio.engine import resolvestems as RS
+                    RS.write(run_dir, plan, bus_capture, sides, loud, journal, min_free_gb=min_free_gb, draft=draft)
+                else:
+                    write_stem_files(run_dir, bus_capture, loud, journal, min_free_gb=min_free_gb, sides=sides)
+            if skey is not None:
+                SNDC.save(run_dir, plan, film, placed, loud, journal.run, key=skey)
         sides = None
         # Pre-flight, before any frame: a final master's loudness is linear, and its limiter only catches peaks (GRAMMAR 8.5).
         refusals = loudness_lints(journal, loud, draft=draft)
@@ -11514,6 +11535,9 @@ def main(argv=None) -> int:
     ap.add_argument("--use-fitted", dest="use_fitted", action="store_true",
                     help="with --no-master: plan from <out>/screenplay.fitted.json (the founder's free trims, written by "
                          "python -m studio.engine.retime); with --layers the plates are the route's own, re-mapped")
+    ap.add_argument("--adopt-sound", dest="adopt_sound", action="store_true",
+                    help="with --no-master --stems: take the route's existing stems (written before the sound cache "
+                         "existed) when they fit this plan exactly, and skip the sound stage (soundcache.adopt)")
     ap.add_argument("--mono", action="store_true",
                     help="the fallback: a mono programme and a mono master, as rendered before A58 (default: stereo)")
     a = ap.parse_args(argv)
@@ -11529,7 +11553,7 @@ def main(argv=None) -> int:
         s = render(a.film, a.out, height=a.res, from_shot=a.from_shot, workers=a.workers, burn_subtitles=a.burn_subtitles,
                    draft=a.draft, fit_voices_opt=a.fit_voices, audio_only=a.audio_only, until_s=a.until_s, shots=a.shots,
                    write_stems=a.stems, write_layers=a.layers, mono=a.mono, remix=a.remix,
-                   no_master=a.no_master, use_fitted=a.use_fitted)
+                   no_master=a.no_master, use_fitted=a.use_fitted, adopt_sound=a.adopt_sound)
     except Refused as e:
         print(f"render: refused: {e}", file=sys.stderr)
         return 2
