@@ -7581,6 +7581,72 @@ def title_audio_rendered(journal: Journal, plan: dict, master: Path, *, span: di
     return [] if draft else bad
 
 
+# The sound stage's footprint (CoS 2026-12-12, after NFA's stage took C: from 16.5 to 6.0 GiB: its 8.8 GB of RAM grew
+# the page file, and its work files are written beside the stems). Measured on NFA (126 M samples): about 70 bytes of
+# RAM and 50 bytes of work files (mix, levelled mix, the limiter's pass, pass 1's folder, the stems) per sample.
+SOUND_RAM_BYTES_PER_SAMPLE = 72
+SOUND_DISK_BYTES_PER_SAMPLE = 50
+SOUND_RAM_CAP_GB = 12.0           # a sound stage above this is refused: the laptop crashed on a 13 GiB allocation
+
+
+def free_ram_bytes() -> int:
+    """Available physical memory (Windows: GlobalMemoryStatusEx; elsewhere sysconf)."""
+    if sys.platform != "win32":
+        return int(os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE"))
+    import ctypes
+
+    class MEMORYSTATUSEX(ctypes.Structure):
+        _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+    st = MEMORYSTATUSEX()
+    st.dwLength = ctypes.sizeof(MEMORYSTATUSEX)
+    ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st))
+    return int(st.ullAvailPhys)
+
+
+def sound_stage_need(plan: dict, *, free_ram: int | None = None) -> dict:
+    """The sound stage's footprint before it runs: RAM, work files, and the page file the RAM over what is free will
+    grow on the system drive (bytes)."""
+    n = int(round(plan["frames"] / fps_of(plan) * AUDIO_RATE))
+    ram = n * SOUND_RAM_BYTES_PER_SAMPLE
+    disk = n * SOUND_DISK_BYTES_PER_SAMPLE
+    avail = free_ram_bytes() if free_ram is None else free_ram
+    return {"samples": n, "ram": ram, "disk": disk, "pagefile": max(0, ram - avail), "free_ram": avail}
+
+
+def sound_preflight(run_dir: Path, plan: dict, journal: Journal, *, min_free_gb: float, disk_usage=shutil.disk_usage,
+                    free_ram: int | None = None, cap_gb: float | None = None) -> dict:
+    """Refuse the sound stage before it starts, rather than part way: when its RAM is over the cap, or when its work
+    files plus the page file it would grow (when the out drive is the system drive) would take the drive under its
+    floor. Journaled either way."""
+    need = sound_stage_need(plan, free_ram=free_ram)
+    cap = float(os.environ.get("DOCUMENT_SOUND_RAM_CAP_GB") or (cap_gb if cap_gb is not None else SOUND_RAM_CAP_GB))
+    anchor = _existing(run_dir)
+    floor = drive_floor_gb(anchor, min_free_gb)
+    free = disk_usage(anchor).free
+    system = drive_letter(anchor) == drive_letter(os.environ.get("SystemDrive", "C:") + "/")
+    take = need["disk"] + (need["pagefile"] if system else 0)
+    ok_ram = need["ram"] <= cap * 1024 ** 3
+    ok_disk = free - take >= floor * 1024 ** 3
+    gb = lambda b: round(b / 1024 ** 3, 2)                                     # noqa: E731
+    ev = {"ram_gb": gb(need["ram"]), "ram_cap_gb": cap, "work_files_gb": gb(need["disk"]),
+          "pagefile_gb": gb(need["pagefile"]), "free_ram_gb": gb(need["free_ram"]), "free_disk_gb": gb(free),
+          "floor_gb": floor, "system_drive": system}
+    journal.lint("sound-footprint", ok_ram and ok_disk, stage="assembly", phase="preflight", unit="mix",
+                 grammar="machine rules (CoS 2026-12-12)", evidence=ev)
+    if not ok_ram:
+        raise Refused(f"sound stage: about {ev['ram_gb']} GB of RAM, over the {cap:g} GB cap (the laptop crashed on a "
+                      f"13 GiB allocation); render a shorter span, or raise DOCUMENT_SOUND_RAM_CAP_GB knowingly")
+    if not ok_disk:
+        raise Refused(f"sound stage: about {ev['work_files_gb']} GB of work files"
+                      + (f" and {ev['pagefile_gb']} GB of page file" if system and need['pagefile'] else "")
+                      + f" against {ev['free_disk_gb']} GB free would leave the out drive under its {floor:g} GB floor")
+    return ev
+
+
 def build_mix(plan: dict, film: Path, journal: Journal, *, draft: bool = False,
               work: Path | None = None, stems: dict | None = None,
               bus_capture: dict | None = None, sides: dict | None = None) -> tuple[np.ndarray, dict]:
@@ -7918,12 +7984,19 @@ def build_mix(plan: dict, film: Path, journal: Journal, *, draft: bool = False,
         # A29 refined: phone-check, on pass 1's voice (pass 2 only re-peaks the same lines) against the score as heard
         stems["phone"] = SC.phone_check(voice, music * duck + amb, spans, waiver=plan.get("phone_check_waiver"))
     clips_own = clips.copy() if stereo else None     # A58: the clips bus before the titles join it (the stems split it)
-    t_off = level_title_audio(placed["titles"], t_ys, (voice + clips + music * duck + amb).astype(np.float32), clips,
-                              journal, draft=draft)
+    # peak memory (CoS 2026-12-12): the ducked music once, and the mix summed into one buffer in the same order
+    # (((voice + clips) + music*duck) + amb, float32 throughout): the same samples, without three film-long temporaries
+    md = np.multiply(music, duck, dtype=np.float32)
+    mix = np.add(voice, clips, dtype=np.float32)
+    mix += md
+    mix += amb
+    t_off = level_title_audio(placed["titles"], t_ys, mix, clips, journal, draft=draft)
     del t_ys
     if t_off:
         raise Refused(f"title-audio-level (A40): {'; '.join(t_off)}")
-    mix = (voice + clips + music * duck + amb).astype(np.float32)
+    np.add(voice, clips, out=mix)                     # clips may now carry the titles' own sound (A40)
+    mix += md
+    mix += amb
     side = None
     if stereo:
         # A58: each title's own side at the gain level_title_audio gave its mid; the duck on the music's side too
@@ -7946,7 +8019,7 @@ def build_mix(plan: dict, film: Path, journal: Journal, *, draft: bool = False,
         # mix, else the last pass's own placements (``final``), so the lines sum to voice and the buses to the mix.
         last = final.get("got") if lifted is not None else None
         bus_capture.update(voice=voice if lifted is None else final["voice"], clips=clips, music_preduck=music,
-                           music_ducked=(music * duck).astype(np.float32), amb=amb, duck=duck,
+                           music_ducked=md, amb=amb, duck=duck,
                            lines=_placed_lines(parts, placed, last, n))
     return (mix if lifted is None else lifted), placed
 
@@ -10934,6 +11007,7 @@ def render(film: Path | str, out: Path | str | None = None, *, height: int = 108
             placed, loud = cache["placed"], cache["loud"]
             sides = None
         if cache is None:
+            sound_preflight(run_dir, plan, journal, min_free_gb=min_free_gb)
             bus_capture: dict | None = {} if write_stems else None
             sides: dict | None = None if mono else {}      # A58: the stereo programme, unless --mono
             with journal.unit("assembly", "mix", size={"driver": "seconds", "value": round(plan["duration_s"], 3)}) as u:
