@@ -64,11 +64,12 @@ def test_a34_a_4_3_hd_picture_opens_whole_then_fills_inside_itself():
     assert f["full"] and f["z_end"] == pytest.approx(4 / 3, abs=1e-4) and f["end_upscale"] == pytest.approx(4 / 3, abs=1e-4)
     assert f["end_inside_picture"] and cam["z_rel_max"] == pytest.approx(1.0)  # 7.2's z = 1: the largest 16:9 window
     assert (cam["open_s"], cam["move_s"]) == (M.FILL["open_s"], M.FILL["move_s"])
-    assert OV.framing_at(cam, 1.0, 12.0) == cam["path"][0]                        # still whole inside the open
-    mid = OV.framing_at(cam, 2.5 + 3.0, 12.0)["z"]
-    assert 1.0 < mid < 4 / 3                                                      # moving, on the rostrum curve
-    for t in (8.5, 10.0, 12.0):                                                   # then it holds the fill
-        assert OV.framing_at(cam, t, 12.0)["z"] == pytest.approx(4 / 3)
+    # the camera law (founder 2026-12-11) supersedes the open hold and the end hold: whole at the first frame, already
+    # pushing, at one speed to the fill at the last
+    assert OV.framing_at(cam, 0.0, 12.0, 24.0) == pytest.approx(cam["path"][0])
+    zs = [OV.framing_at(cam, k / 24.0, 12.0, 24.0)["z"] for k in range(12 * 24)]
+    assert 1.0 < zs[1] and zs[-1] == pytest.approx(4 / 3, abs=1e-3)
+    assert OV.motion_check(cam, 12.0, 24.0)["ok"]
     src, dst = M.still_view((1440, 1080), M.Layout(1920, 1080), z=f["z_end"], clamp="image")
     assert dst == (0.0, 0.0, 1920.0, 1080.0) and src[0] >= -1e-3 * 1440 and src[2] <= 1440 * (1 + 1e-3)   # a crop of it
 

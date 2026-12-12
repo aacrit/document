@@ -53,10 +53,14 @@ def test_stops_are_hit_at_their_times():
             {"t": 6.0, "x": 0.7, "y": 0.5, "z": 1.1}]
     cam = cam_for({"camera": path, "_dur": 6.0}, LANDSCAPE43)
     assert cam["preset"] == "TOUR" and cam["macro"] == "PATH" and not cam["problems"]
+    # the camera law (founder 2026-12-11): one move at speed; every stop is drawn exactly on a frame, in order
+    drawn = [OV.framing_at(cam, k / 24.0, 6.0, 24.0) for k in range(int(6.0 * 24))]
+    at = []
     for st in path:
         want = T.to_frame(T.settle(st, LANDSCAPE43, A), LANDSCAPE43, W, H)
-        got = OV.framing_at(cam, st["t"], 6.0)
-        assert got == pytest.approx(want, abs=1e-9), st
+        hits = [k for k, f in enumerate(drawn) if f == pytest.approx(want, abs=1e-6)]
+        at.append(hits[0] if hits else (len(drawn) - 1 if want == pytest.approx(OV.framing_at(cam, 6.0, 6.0, 24.0), abs=1e-6) else None))
+    assert None not in at and at == sorted(at), at
 
 
 def test_a_still_never_goes_below_the_fill_on_any_frame():
@@ -176,7 +180,8 @@ def test_at_anchors_a_stop_to_a_word_index_or_a_cue():
     cam = cam_for({"camera": path, "_dur": 8.0, "start_s": 9.0}, LANDSCAPE43, words=words)
     st = cam["tour"]["stops"][1]
     assert st["t"] == pytest.approx(t_bengal - 9.0)
-    assert OV.framing_at(cam, st["t"], 8.0) == pytest.approx(T.to_frame(st, LANDSCAPE43, W, H))
+    want = T.to_frame(st, LANDSCAPE43, W, H)                  # drawn exactly on a frame (camera law: by travel)
+    assert any(OV.framing_at(cam, k / 24.0, 8.0, 24.0) == pytest.approx(want, abs=1e-3) for k in range(8 * 24))
     bad = cam_for({"camera": [{"t": 0}, {"at": "Calcutta"}], "_dur": 8.0, "start_s": 9.0}, LANDSCAPE43, words=words)
     assert any(p.startswith("anchor:") for p in bad["problems"])
 
@@ -498,7 +503,7 @@ def test_speed_and_reversal_are_warnings_never_refusals(film):
     plan, j = _plan(film, "a41-speed")                                        # warnings only: the plan is made
     evs = J.read(j.path)
     sp = [e for e in lints(evs, "tour-speed") if e["unit"] == "S3"]
-    assert sp and sp[0]["status"] == "fail" and sp[0]["severity"] == "warn"
+    assert sp and sp[0]["severity"] == "warn"                 # a warning, pass or fail (the camera law evens the speed)
     rv = [e for e in lints(evs, "tour-continuity") if e["unit"] == "S4"]
     assert rv and rv[0]["status"] == "fail" and rv[0]["severity"] == "warn" and "pan x" in rv[0]["evidence"]["reversed"]
     # A59 (R-C2): a path that comes back on itself inside the still is refused, authored or not
