@@ -210,6 +210,46 @@ def build(plan: dict, bus: dict, sides: dict, loud: dict, mix_lr: np.ndarray) ->
     return {"files": files, "programme": prog, "grid_samples": grid, "sum_error": err, "length": n, "peak": peak}
 
 
+def own_handles(plan: dict, built: dict, *, reel_audio=None, clip_room=None) -> None:
+    """Founder request 2026-12-11 ("do i have access to the entire archival clip?"): each own-sound region (a clip's
+    own sound) carries handles of the reel's own sound, the length of its picture's handles (``layers.clip_room``,
+    whole frames on the placement grid), at the programme gain, before and after what the mix placed. loom places the
+    file from ``head_samples`` in, so the visible part is exactly the mix's (the sum is unchanged) and a trim into the
+    picture's handles finds the reel's sound there too, in sync. In place; a region whose shot is not a clip on disk
+    keeps no handles."""
+    from studio.engine import layers as LY
+    reel_audio = reel_audio or R.reel_audio
+    clip_room = clip_room or LY.clip_room
+    sr, fps = R.AUDIO_RATE, R.fps_of(plan)
+    grid = built["grid_samples"]
+    gf = int(round(grid * fps / sr))                       # frames a grid step holds (1 at 24, 5 at 30000/1001)
+    by_id = {sh["id"]: sh for sh in plan["shots"]}
+    prog = built["programme"]
+    g = 10 ** (prog["post_gain_db"] / 20) if prog.get("limiter") is None else None
+    for f in built["files"]:
+        if f.get("kind") != "region" or f.get("bus") != "own":
+            continue
+        sh = by_id.get(f.get("shot"))
+        path = ((sh or {}).get("_item") or {}).get("_path")
+        if sh is None or sh.get("kind") != "archive_video" or not path or g is None:
+            continue
+        before, after = clip_room(sh)
+        hf = int(min(before, LY.HANDLE_CLIP_MAX_S) * fps) // gf * gf     # whole grid steps, inside the picture's
+        tf = int(min(after, LY.HANDLE_CLIP_MAX_S) * fps) // gf * gf
+        hs, ts = int(round(hf * sr / fps)), int(round(tf * sr / fps))
+        x = f["audio"]
+        t0 = f["start_sample"] / sr                              # film time of the file's first sample
+        rt0 = float(sh["in_s"]) + (t0 - sh["f0"] / fps)          # the reel's own time there
+        rt1 = rt0 + len(x) / sr
+        head = reel_audio(path, max(0.0, rt0 - hs / sr), rt0, channels=2) if hs else np.zeros((0, 2), np.float32)
+        tail = reel_audio(path, rt1, rt1 + ts / sr, channels=2) if ts else np.zeros((0, 2), np.float32)
+        head = np.pad(head, ((max(0, hs - len(head)), 0), (0, 0)))[-hs:] if hs else head
+        tail = np.pad(tail, ((0, max(0, ts - len(tail))), (0, 0)))[:ts] if ts else tail
+        f["audio"] = np.concatenate([head * np.float32(g), x, tail * np.float32(g)]).astype(np.float32)   # L, R at unity, as the stems carry them
+        f["handles"] = {"head_samples": int(hs), "tail_samples": int(ts), "head_frames": int(hf), "tail_frames": int(tf),
+                        "from": "the reel's own sound, at the programme gain (A36 edges only inside the placed part)"}
+
+
 def bytes_needed(built: dict) -> int:
     return sum(len(f["audio"]) * 2 * (3 if _peak(f["audio"]) < CLIP_24 else 4) + WAV_HEADER for f in built["files"])
 
@@ -231,6 +271,7 @@ def write(run_dir: Path, plan: dict, bus: dict, sides: dict, loud: dict, journal
                         f"the stereo programme at {sr}")
     built = build(plan, bus, sides, loud, mix_lr)
     del mix_lr
+    own_handles(plan, built)
     ok = built["sum_error"] <= SUM_TOLERANCE
     journal.lint("resolve-stems-sum", ok, stage="assembly", unit="stems", grammar="A58, A60", phase="post-render",
                  evidence={"max_abs_error": built["sum_error"], "tolerance": SUM_TOLERANCE,
@@ -256,7 +297,7 @@ def write(run_dir: Path, plan: dict, bus: dict, sides: dict, loud: dict, journal
                 "fps_rate": R.CAD.rate_str(R.master_rate_of(plan)),
                 "programme": dict(built["programme"], baked=True, target_lufs=R.TARGET_LUFS,
                                   ceiling_dbtp=R.TARGET_TP),
-                "sums": "every bed, region and line placed whole at its start_sample, every fader at 0 dB, = work/mix.wav "
+                "sums": "every bed, region and line placed at its start_sample (a region with handles from its head_samples in, its tail_samples cut), every fader at 0 dB, = work/mix.wav "
                         "x the programme gain (the programme: mix-norm.wav where the master limiter did not act)",
                 "lines_centred": f"each line on both channels x {ST.G:.5f} (stereo.G, the constant-power law)",
                 "sum_check": {"max_abs_error": built["sum_error"], "tolerance": SUM_TOLERANCE},
@@ -271,7 +312,7 @@ def write(run_dir: Path, plan: dict, bus: dict, sides: dict, loud: dict, journal
         sub = SUBTYPE if _peak(x) < CLIP_24 else "FLOAT"
         sf.write(str(p), np.ascontiguousarray(x, dtype=np.float32), sr, subtype=sub)
         manifest["files"][f["file"]] = sha256_file(p)
-        rec = {k: v for k, v in f.items() if k != "kind_of" and v is not None}
+        rec = {k: v for k, v in f.items() if k != "kind_of" and v is not None}   # handles: placed from head_samples in
         rec["subtype"] = sub
         rec["samples"] = len(x)
         if f["kind"] == "bed":

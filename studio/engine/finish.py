@@ -89,6 +89,9 @@ def stems_programme(route: Path, sj: dict) -> np.ndarray:
     total = np.zeros((n, 2), np.float64)
     for rec in sj["beds"] + sj["regions"] + sj["lines"]:
         x, _ = sf.read(str(route / "stems" / rec["file"]), dtype="float64", always_2d=True)
+        hd = rec.get("handles") or {}                  # a region's handles: placed from head_samples in, tail cut
+        if hd:
+            x = x[int(hd["head_samples"]): len(x) - int(hd["tail_samples"]) or None]
         a = int(rec["start_sample"])
         k = min(len(x), n - a)
         if k > 0:
