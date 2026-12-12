@@ -10973,6 +10973,17 @@ def render(film: Path | str, out: Path | str | None = None, *, height: int = 108
             # already refuses to combine with a span or a check render).
             from studio.engine import layers as LY
             LY.check_washes(plan)                # before the master: the overlay needs every lower third's planned wash
+            # spare footage (founder 2026-12-12): the most generous handles that fit, the sound stage's own disk kept
+            # aside when it will run (a reused sound writes nothing)
+            reserve = 0
+            if write_stems:
+                from studio.engine import soundcache as SNDC
+                if SNDC.reuse(run_dir, plan, film)[0] is None and not adopt_sound:
+                    sn = sound_stage_need(plan)
+                    reserve = sn["disk"] + (sn["pagefile"] if drive_letter(_existing(run_dir)) == drive_letter(
+                        os.environ.get("SystemDrive", "C:") + "/") else 0)
+            LY.fit_handles(plan, run_dir, asset_hash, env_key, min_free_gb=min_free_gb, reserve=reserve,
+                           journal=journal)
             specs = [LY.plate_spec(plan, i) for i in range(len(plan["shots"]))]
             need, _ = LY.remaining_layers_bytes(plan, run_dir / "layers" / "plates", specs, asset_hash, env_key)
             journal.human("scout", f"--layers: every shot's clean plate still to render and the overlay pass, about "
