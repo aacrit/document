@@ -94,8 +94,11 @@ def test_a_clips_handles_are_as_long_as_its_source_allows():
     sp = LY.plate_spec(_plan([clip]), 0)
     assert (sp["head_frames"], sp["tail_frames"]) == (12, 12)    # half a second of reel either side
     assert (sp["head_from"], sp["tail_from"]) == ("source", "source")
+    # long handles (founder 2026-12-11): as much reel as there is, to its own scene cut, at most 30 s a side
     roomy = dict(clip, in_s=10.0, out_s=13.0, _video={"probe": {"duration_s": 60.0}})
-    assert LY.plate_spec(_plan([roomy]), 0)["head_frames"] == 24
+    assert LY.plate_spec(_plan([roomy]), 0)["head_frames"] == 240                     # the reel's 10 s before it
+    deep = dict(clip, in_s=40.0, out_s=43.0, _video={"probe": {"duration_s": 120.0}})
+    assert LY.plate_spec(_plan([deep]), 0)["head_frames"] == int(LY.HANDLE_CLIP_MAX_S * 24)
     at_zero = dict(clip, in_s=0.0, out_s=3.0)
     sp = LY.plate_spec(_plan([at_zero]), 0)
     assert sp["head_frames"] == 0 and sp["head_from"] == "none"
@@ -584,8 +587,10 @@ def test_every_plate_holds_its_frames_with_handles_and_a_sidecar(layered):
     by = {p["shot"]: p for p in m["plates"]}
     assert (by["S6"]["head_frames"], by["S6"]["tail_frames"], by["S6"]["head_from"]) == (12, 12, "source")
     assert by["S6"]["source"]["plate_frame_0_s"] == pytest.approx(0.0)
-    assert by["S3"]["dissolve_out_frames"] == 18 and by["S3"]["tail_frames"] == 24
-    assert all(by[s]["head_frames"] == 24 for s in ("S1", "S3", "S5", "S9"))
+    still = int(LY.HANDLE_STILL_S * 24)                       # a still's 10 s handles, its move carried on (2026-12-11)
+    assert by["S3"]["dissolve_out_frames"] == 18 and by["S3"]["tail_frames"] == still
+    assert {s: by[s]["head_frames"] for s in ("S1", "S3", "S5", "S9")} == {"S1": 24, "S3": still, "S5": still,
+                                                                           "S9": 24}     # cards keep a frozen second
 
 
 def test_the_plates_are_x264_and_the_overlay_a_png_sequence_at_the_master_rate(layered):
