@@ -335,13 +335,22 @@ def place_pose(boxes: list[tuple], size, aspect: float, fallback: dict) -> dict:
     return T.settle({"z": 1.0, "x": (x0 + x1) / 2.0, "y": (y0 + y1) / 2.0}, size, aspect)
 
 
-def sweep_ends(size, aspect: float) -> tuple[dict, dict] | None:
-    """The two extreme fill windows along the picture's long axis (the whole picture between them)."""
+def sweep_ends(size, aspect: float, within=None) -> tuple[dict, dict] | None:
+    """The two extreme fill windows along the picture's long axis (the whole picture between them). ``within`` (a
+    box: the picture without its caption bands, ``content_box``) stops each end at the box's edge instead, so a
+    sweep never runs onto a caption; ignored when the sweep would then shrink to nothing."""
     ax = T.long_axis(size, aspect)
     if ax is None:
         return None
     a = T.settle({"z": 1.0, "x": 0.0 if ax == "x" else 0.5, "y": 0.0 if ax == "y" else 0.5}, size, aspect)
     b = T.settle({"z": 1.0, "x": 1.0 if ax == "x" else 0.5, "y": 1.0 if ax == "y" else 0.5}, size, aspect)
+    if within is not None:
+        fw, fh = T.fill_window(size, aspect)
+        half = (fw / float(size[0]) if ax == "x" else fh / float(size[1])) / 2.0
+        lo, hi = (within[0], within[2]) if ax == "x" else (within[1], within[3])
+        a2, b2 = max(a[ax], lo + half), min(b[ax], hi - half)
+        if b2 - a2 > 1e-3:
+            a, b = dict(a, **{ax: a2}), dict(b, **{ax: b2})
     return a, b
 
 
@@ -365,11 +374,11 @@ def check_people(stops: list[dict], dur: float, size, aspect: float, zmax: float
 # --------------------------------------------------------------------------
 
 
-def reveal_stops(size, aspect: float, dur: float, aim=None) -> list[dict] | None:
+def reveal_stops(size, aspect: float, dur: float, aim=None, within=None) -> list[dict] | None:
     """REVEAL: one monotone sweep at the fill from one end of the picture's long axis to the other, ending at the
     end that holds ``aim`` (a box: the face, the subject), held at both ends. None for a picture of the frame's own
     shape (its fill is the whole picture)."""
-    ends = sweep_ends(size, aspect)
+    ends = sweep_ends(size, aspect, within)
     if ends is None:
         return None
     a, b = ends
@@ -390,14 +399,14 @@ SWEEP_SHARE = 0.45                # the sweep's share of the time after the open
 
 
 def reveal_arrive_stops(size, aspect: float, dur: float, aim, zl: float, *, record: bool, kind: str = "face",
-                        cue_t: float | None = None, lead: float = 0.25) -> tuple[list[dict] | None, str]:
+                        cue_t: float | None = None, lead: float = 0.25, within=None) -> tuple[list[dict] | None, str]:
     """A59 (Burns: pan across the picture "and come to a rest on the player the narrator is discussing"): REVEAL,
     one sweep at the fill end to end (so the whole picture is seen, A7), then ARRIVE, a push onto ``aim`` (a face,
     text or the subject), landing on the word that names it (``cue_t``, shot seconds) when there is time, else
     settled before the cut. The push goes as deep as ``zl`` allows, or as the shot's time allows (never under
     PUSH_MIN_Z); a tight shot drops the opening rest and settles 1.0 s. Never a double-back: the sweep ends at the
     end nearer ``aim`` and the push may not turn back across the picture. Returns (stops, why) or (None, why not)."""
-    ends = sweep_ends(size, aspect)
+    ends = sweep_ends(size, aspect, within)
     if ends is None or aim is None:
         return None, "no sweep or no subject"
     a, b = ends
@@ -491,6 +500,142 @@ def detail_box(pk: dict, h: float = 0.12) -> tuple:
     return (max(0.0, pk["x"] - h), max(0.0, pk["y"] - h), min(1.0, pk["x"] + h), min(1.0, pk["y"] + h))
 
 
+# Text-smart camera (founder 2026-12-11: "Where there is text in the image it should be text smart. But eg. sitalas
+# picture with caption only focuses on caption?"). A printed caption band is never what the camera rests on, pushes
+# to or pans across unless the words over the shot name text; the rest and the push frame the picture's content.
+CAPTION_MIN_W = 0.5               # a text block at least this share of the picture's width ...
+CAPTION_EDGE = 0.35               # ... whose centre lies in the outer share of the height (top or bottom) ...
+CAPTION_MAX_H = 0.45              # ... and no taller than this share (taller is a page: the text is the picture)
+CAPTION_IN_REST = 0.10            # a rest showing more than this share of caption is moved off it
+CAPTION_FREE = ("document", "map")   # their text is the picture; a map's titles and labels are the map
+CAPTION_THIN = 0.12               # a "place" (pages are ledgered as places too) has a caption only as a thin edge band
+CAPTION_RIM = 0.15                # ... within this share of its top or bottom edge
+LEGIBLE_LINE_PX = 22              # a named text's median line (its OCR box) at least this tall on a 1080-line frame
+PAN_CONTENT_SHOWN = 0.85          # a rest showing less of the content's width than this pans across it instead
+
+
+def caption_bands(item: dict, measured: dict | None) -> list[tuple]:
+    """The picture's printed caption bands: merged text blocks (``merge_text``) that run across at least half its
+    width, sit at its top or bottom edge, and are not a page. Only a picture has a caption: a document's or a page's
+    text is its picture, and a map's titles and labels are part of the map (``CAPTION_FREE``); a ``place`` (a page is
+    often ledgered as one) has one only as a thin band at its very edge (``CAPTION_THIN``, ``CAPTION_RIM``). A ledger person or
+    ``subject`` region inside a block keeps it (then it is the subject, not a caption)."""
+    if item.get("class") in CAPTION_FREE:
+        return []
+    texts = [_box_of(t) for t in (measured or {}).get("text") or [] if _box_of(t) is not None]
+    if not texts:
+        return []
+    keep = [T.roi_box(r) for r in (item.get("roi") or []) if isinstance(r, dict) and r.get("name") == "subject"
+            and T.roi_box(r) is not None] + [q["box"] for q in T.person_regions(item)]
+    out = []
+    for b in merge_text(texts):
+        cy = (b[1] + b[3]) / 2.0
+        if b[2] - b[0] < CAPTION_MIN_W or b[3] - b[1] > CAPTION_MAX_H:
+            continue
+        if CAPTION_EDGE < cy < 1.0 - CAPTION_EDGE:
+            continue
+        if item.get("class") == "place" and (b[3] - b[1] > CAPTION_THIN or CAPTION_RIM < b[1] and b[3] < 1.0 - CAPTION_RIM):
+            continue
+        if any(_inside(k, b, 0.5) for k in keep):
+            continue
+        out.append(b)
+    return out
+
+
+def content_box(bands: list[tuple]) -> tuple:
+    """The picture without its caption bands (each cut off the edge it sits at, with a line's margin)."""
+    x0, y0, x1, y1 = 0.0, 0.0, 1.0, 1.0
+    for b in bands:
+        m = 0.01
+        if (b[1] + b[3]) / 2.0 > 0.5:
+            y1 = min(y1, max(y0 + 0.1, b[1] - m))
+        else:
+            y0 = max(y0, min(y1 - 0.1, b[3] + m))
+    return x0, y0, x1, y1
+
+
+def caption_share(pose: dict, bands: list[tuple], size, aspect: float) -> float:
+    """The share of the frame a caption band fills at ``pose``."""
+    if not bands:
+        return 0.0
+    w = T.window(size, aspect, pose["z"], pose["x"], pose["y"])
+    iw, ih = float(size[0]), float(size[1])
+    wb = (w[0] / iw, w[1] / ih, w[2] / iw, w[3] / ih)
+    area = max(1e-12, (wb[2] - wb[0]) * (wb[3] - wb[1]))
+    tot = 0.0
+    for b in bands:
+        tot += max(0.0, min(b[2], wb[2]) - max(b[0], wb[0])) * max(0.0, min(b[3], wb[3]) - max(b[1], wb[1]))
+    return tot / area
+
+
+def content_poses(box: tuple, size, aspect: float, zl: float, near: dict | None) -> tuple[dict, dict | None]:
+    """The rest that frames the content (``content_box``) and keeps its caption out: as shallow as that allows
+    (never past ``zl``), centred on the content, flush with it on the caption's side when the cap leaves some of
+    the caption in. Returns (rest, pan_to): ``pan_to`` is the far end of a pan across the content in reading
+    direction (left to right) when the rest shows less than PAN_CONTENT_SHOWN of the content's width, else None;
+    the rest is then the pan's left end."""
+    iw, ih = float(size[0]), float(size[1])
+    fw, fh = T.fill_window(size, aspect)
+    cw, ch = box[2] - box[0], box[3] - box[1]
+    z = max(1.0, (fh / ih) / max(ch, 1e-6))
+    z = min(z, max(1.0, zl))
+    wh, ww = (fh / ih) / z, (fw / iw) / z
+    y = (box[1] + box[3]) / 2.0
+    if wh > ch:                                # the cap leaves caption in: keep the frame flush with the content
+        y = box[1] + wh / 2.0 if box[1] > 0.0 else box[3] - wh / 2.0
+    x = near["x"] if near else 0.5
+    rest = T.settle({"z": z, "x": x, "y": y}, size, aspect)
+    rest = {k: rest[k] for k in ("z", "x", "y")}
+    if ww >= PAN_CONTENT_SHOWN * cw - 1e-9:
+        return rest, None
+    a = T.settle({"z": z, "x": box[0] + ww / 2.0, "y": y}, size, aspect)
+    b = T.settle({"z": z, "x": box[2] - ww / 2.0, "y": y}, size, aspect)
+    return {k: a[k] for k in ("z", "x", "y")}, {k: b[k] for k in ("z", "x", "y")}
+
+
+def text_smart(tl: dict, target: dict | None, named_text: bool, bands: list[tuple], measured: dict | None,
+               size, aspect: float) -> dict:
+    """What the text-smart lints read off a planned path: the caption's share of the end frame (when the words name
+    no text), and for a named text its median line's height on a 1080-line frame and the last leg's sideways travel
+    when the text runs wider than the end frame (reading direction: left to right)."""
+    end = tl["stops"][-1]
+    out = {"caption_bands": [[round(v, 4) for v in b] for b in bands], "named_text": named_text,
+           "caption_share_end": round(caption_share(end, bands, size, aspect), 4) if bands else 0.0}
+    if target is not None and target.get("kind") == "text":
+        b = tuple(target["box"])
+        w = T.window(size, aspect, end["z"], end["x"], end["y"])
+        lines = [_box_of(t) for t in (measured or {}).get("text") or [] if _box_of(t) is not None]
+        hs = sorted((q[3] - q[1]) * float(size[1]) for q in lines if _inside(q, b, 0.6))
+        if hs:
+            out["line_px_1080"] = round(hs[len(hs) // 2] * 1080.0 / max(w[3] - w[1], 1e-9), 1)
+        if (w[2] - w[0]) / float(size[0]) < (b[2] - b[0]) - 1e-3:
+            st = tl["stops"]
+            out["reading_dx"] = round(st[-1]["x"] - st[-2]["x"], 4) if len(st) >= 2 else 0.0
+    return out
+
+
+def _without_captions(measured: dict | None, bands: list[tuple]) -> dict | None:
+    """``measured`` with its saliency kept off the caption bands: peaks inside a band dropped, the salient core cut
+    to the content (so neither the rest nor a push is drawn to the caption). The text itself is kept: a sentence
+    that names it can still go there."""
+    if not bands or not measured:
+        return measured
+    m = dict(measured)
+    sal = dict(m.get("saliency") or {})
+    if sal:
+        sal["peaks"] = [pk for pk in sal.get("peaks") or []
+                        if not any(b[0] <= float(pk.get("x", 0)) <= b[2] and b[1] <= float(pk.get("y", 0)) <= b[3]
+                                   for b in bands)]
+        bx = _box_of(sal)
+        if bx is not None:
+            c = content_box(bands)
+            y0, y1 = max(bx[1], c[1]), min(bx[3], c[3])
+            if y1 > y0:
+                sal.update(y=y0, h=y1 - y0)
+        m["saliency"] = sal
+    return m
+
+
 def face_aim(measured: dict | None, target_box=None):
     """The measured face the camera ends on: the best one inside ``target_box`` when given, else the best."""
     fs = [f for f in (measured or {}).get("faces") or [] if _box_of(f) is not None]
@@ -566,6 +711,8 @@ def _plan_shot(shot: dict, item: dict, measured: dict | None, words: list[dict],
     """``plan_shot``'s own choice, before its truth guard."""
     record = T.is_record(item)
     no_zoom = shot.get("no_zoom") is True or item.get("no_zoom") is True
+    bands = caption_bands(item, measured)
+    measured = _without_captions(measured, bands)
     regs = regions(item, measured, people=people, vl=vl)
     nm = named(regs, words, item, t0, dur, shot)
     folk = T.people_of(item, kind=shot.get("kind", "archive_still"))
@@ -587,6 +734,11 @@ def _plan_shot(shot: dict, item: dict, measured: dict | None, words: list[dict],
     if avoid and T.avoid_overlap(size, T.window(size, aspect, hold["z"], hold["x"], hold["y"]), avoid) >= \
             M.CINE["under_text_share"] - 1e-9:
         hold = base                           # A49: the rest steers clear of live text (whole_pose searched it)
+    pan_to = None
+    if bands and not no_zoom and caption_share(hold, bands, size, aspect) > CAPTION_IN_REST:
+        zc = min(zmax, face_cap) if (person_boxes or faces) else zmax
+        hold, pan_to = content_poses(content_box(bands), size, aspect, zc, hold)
+    cbox = content_box(bands) if bands else None
     ends = sweep_ends(size, aspect)
     out = {"version": PLAN_VERSION, "regions": [{k: (list(v) if k == "box" else v) for k, v in g.items()
                                                   if k in ("kind", "name", "box", "src", "label")} for g in regs],
@@ -605,7 +757,9 @@ def _plan_shot(shot: dict, item: dict, measured: dict | None, words: list[dict],
                                                        "box": [round(v, 4) for v in target["box"]],
                                                        "src": target.get("src")},
                    cue=None if cue is None else {"t": round(cue["t"], 3), "word": cue["word"], "by": cue["by"],
-                                                 "measured": cue.get("measured"), "lead_s": cue.get("lead_s")})
+                                                 "measured": cue.get("measured"), "lead_s": cue.get("lead_s")},
+                   text_smart=text_smart(tl, target, any(c["region"]["kind"] == "text" for c in nm["cues"]), bands,
+                                         measured, size, aspect))
         return out
 
     def ok(stops) -> bool:
@@ -614,7 +768,14 @@ def _plan_shot(shot: dict, item: dict, measured: dict | None, words: list[dict],
     def coverage_stops(toward_box=None):
         """REVEAL: one monotone sweep end to end toward ``toward_box`` (or the face, or the salient core)."""
         aim = toward_box or face_aim(measured) or (faces[0] if faces else (sal["box"] if sal else None))
-        return reveal_stops(size, aspect, dur, aim)
+        st_ = reveal_stops(size, aspect, dur, aim, cbox) if cbox is not None else None
+        if st_ is None or not ok(st_):          # truth first: the whole picture when the content alone falls short
+            st_ = reveal_stops(size, aspect, dur, aim)
+            if cbox is not None and st_ is not None and caption_share(st_[-1], bands, size, aspect) > CAPTION_IN_REST:
+                away = reveal_stops(size, aspect, dur, cbox)     # the same sweep, ending on the content side
+                if away is not None and ok(away):
+                    st_ = away
+        return st_
 
     def coverage(why, target=None, cue=None):
         """The whole picture must be seen (A7): REVEAL, then ARRIVE on the subject when there is one and time for
@@ -647,9 +808,12 @@ def _plan_shot(shot: dict, item: dict, measured: dict | None, words: list[dict],
             cue_ = cue if is_target else None
             lead_ = (M.CINE["anchor_estimated_lead_s"] if person_ and cue_ is not None and not cue_.get("measured")
                      else ARRIVE_LEAD_S)
-            st, how = reveal_arrive_stops(size, aspect, dur, aim, zl_, record=record or kind == "text",
-                                          kind=kind if kind in T.KINDS else "object",
-                                          cue_t=None if cue_ is None else cue_["t"], lead=lead_)
+            for within in ((cbox, None) if cbox is not None else (None,)):
+                st, how = reveal_arrive_stops(size, aspect, dur, aim, zl_, record=record or kind == "text",
+                                              kind=kind if kind in T.KINDS else "object",
+                                              cue_t=None if cue_ is None else cue_["t"], lead=lead_, within=within)
+                if st is not None and ok(st):
+                    break                       # the sweep kept off the caption when that still shows everyone
             if st is None or not ok(st):
                 continue
             if cue_ is not None:
@@ -682,6 +846,13 @@ def _plan_shot(shot: dict, item: dict, measured: dict | None, words: list[dict],
         if T.long_axis(size, aspect) == "y" and faces and not need_cover:
             rest_at = place_pose(faces, size, aspect, hold)
             return result([_stop(rest_at, 0.0, "HOLD")], "HOLD", None, f"{why}: a portrait rests at its face's end")
+        if pan_to is not None:
+            st = [_stop(hold, 0.0, "REVEAL"), _stop(pan_to, dur, "REVEAL")]
+            if ok(st):
+                return result(st, "MOVE", "REVEAL", f"{why}: the picture is wider than a rest that keeps its "
+                              "printed caption out, so the camera reads across it, left to right, caption unread",
+                              legs=1, motives=("REVEAL",))
+            hold = base
         return result([_stop(hold, 0.0, "HOLD")], "HOLD", None, why)
 
     # 2. Something named: ONE move that arrives on the word, or a HOLD on it when the word comes at the cut
@@ -947,6 +1118,25 @@ def grammar_lints(tl: dict, plan: dict | None, *, authored: bool) -> list[dict]:
                 "evidence": {"size": sz, "z_end": round(z_end, 4), "held_end_s": round(held_end, 3),
                              "bands": {"WIDE": [1.0, WIDE_MAX], "MEDIUM": list(MEDIUM_BAND), "CLOSE": [CLOSE_MIN, None]},
                              "floors_s": {"WIDE": WIDE_MIN_S, "CLOSE": CLOSE_MIN_S}}})
+    ts = plan.get("text_smart") or {}
+    if ts.get("caption_bands") and not ts.get("named_text"):
+        okc = ts.get("caption_share_end", 0.0) <= CAPTION_IN_REST + 1e-9
+        out.append({"rule": "camera-caption", "ok": okc, "severity": "warn", "grammar": "text-smart (founder 2026-12-11)",
+                    "evidence": {"caption_share_end": ts.get("caption_share_end"), "max": CAPTION_IN_REST,
+                                 "fix": None if okc else "the words name no text: the camera ends on the picture, "
+                                 "not its printed caption (only the A7 whole-picture sweep may pass over it)"}})
+    if "line_px_1080" in ts:
+        okl = ts["line_px_1080"] >= LEGIBLE_LINE_PX - 1e-9
+        out.append({"rule": "camera-text-legible", "ok": okl, "severity": "warn",
+                    "grammar": "text-smart (founder 2026-12-11)",
+                    "evidence": {"line_px_1080": ts["line_px_1080"], "min": LEGIBLE_LINE_PX,
+                                 "fix": None if okl else "the named text is framed too small to read: push deeper"}})
+    if "reading_dx" in ts:
+        okr = ts["reading_dx"] >= -1e-6
+        out.append({"rule": "camera-text-reading", "ok": okr, "severity": "warn",
+                    "grammar": "text-smart (founder 2026-12-11)",
+                    "evidence": {"reading_dx": ts["reading_dx"], "fix": None if okr else
+                                 "text wider than the frame is travelled in reading direction (left to right)"}})
     out.append({"rule": "cine-ask-writer", "ok": not plan.get("ask_writer"), "severity": "warn", "grammar": "A59 R-C9",
                 "evidence": {"fix": None if not plan.get("ask_writer") else
                              "two or more faces and a name the ledger does not bind: give the shot subject_at "
