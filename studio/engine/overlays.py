@@ -359,7 +359,9 @@ def law_table(cam: dict, dur: float) -> list[dict]:
         for st in tour.get("stops") or []:
             t = float(st.get("t", -1.0))
             if a + eps < t < b - eps:
-                k = min(range(len(ts)), key=lambda i: abs(ts[i] - t))
+                # the first sample at or after the stop: where the plan has arrived (a nearer sample before it
+                # would stop the law short of a sweep's end)
+                k = next(i for i in range(len(ts)) if ts[i] >= t - 1e-9)
                 if 0 < k < len(ts) - 1 and cum[k] - cum[0] > LAW_STILL_EPS and cum[-1] - cum[k] > LAW_STILL_EPS:
                     anchors.append(k)
         pieces.append({"a": a, "b": b, "ts": ts, "fs": fs, "cum": cum, "moves": cum[-1] > LAW_STILL_EPS,
