@@ -101,3 +101,21 @@ def test_the_law_never_writes_onto_the_camera():
     before = dict(cam)
     OV.framing_at(cam, 3.0, 10.0)
     assert cam == before
+
+
+def test_a_slow_sweep_then_a_push_still_shows_the_whole_picture():
+    """NFA 5.25 (2026-12-12): REVEAL then ARRIVE on a 16:9-ish scan with someone unlocated. The sweep's far end
+    (t 1.5) was neither a dip nor a slow stretch, so the law ran start to finish in one leg and never showed the
+    whole (A7). A tour's own stops are always anchors."""
+    from studio.engine import render as R
+    from studio.engine import tour as T
+    size, dur, fps = (3551, 2037), 5.733, 24.0
+    stops = [{"t": 0.0, "z": 1.0, "x": 0.5, "y": 0.49, "rest": True},
+             {"t": 1.5, "z": 1.0, "x": 0.5, "y": 0.51, "rest": True},
+             {"t": 4.733, "z": 1.3, "x": 0.429, "y": 0.623, "rest": True}]
+    tl = T.build(stops, dur, size, 16 / 9, 3.0)
+    assert T.covered(T.windows_of(tl), T.whole_box(size, 16 / 9), size)              # the plan shows it whole
+    cam = {"tour": tl, "W": 1920, "H": 1080, "clamp": "image", "fps": fps}
+    ws = [w for _, w in R.still_windows(cam, {"_dur": dur}, size, 1920, 1080, fps)]
+    assert T.covered(ws, T.whole_box(size, 16 / 9), size)                            # and so does the law
+    assert OV.motion_check(cam, dur, fps)["ok"]
