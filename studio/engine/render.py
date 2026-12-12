@@ -7028,6 +7028,9 @@ def narrator_consistency_lints(journal: Journal, profiles: dict[str, dict], draf
 # the score as ducked, so only the mix can judge it. studio/tests/test_preflight_voice.py holds this table to the
 # code (every lint the mix path journals is listed) and every take-only rule to the plan.
 SOUND_LINTS: dict[str, dict] = {
+    "sound-footprint": {"class": "needs full mix",
+                        "why": "the sound stage's RAM and work files against the cap and the drive's floor, judged just "
+                               "before the mix it sizes (CoS 2026-12-12); a reused sound has no stage to judge"},
     "audio-present": {"class": "take-only", "plan": ("sources-readable", "take-cue"),
                       "why": "a voice WAV or the take stem exists: preflight_sources (sources-readable) and build_plan's "
                              "take-cue judge it before the mix; the mix journals audio-present only under --draft"},
