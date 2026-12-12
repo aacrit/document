@@ -394,6 +394,67 @@ def remaining_layers_bytes(plan: dict, plates_dir: Path, specs: list[dict], asse
     return max(0, int(need)), wp
 
 
+# Spare footage (founder ruling 2026-12-12: "keep generous spare footage for easier, quicker adjustments"): the most
+# generous handles the out drive has room for, in this order (clips' cap, stills), never below the last rung.
+HANDLE_LADDER = ((30.0, 10.0), (15.0, 10.0), (15.0, 1.0), (1.0, 1.0))
+
+
+def fit_handles(plan: dict, run_dir: Path, asset_hash: dict, env_key: dict | None, *, min_free_gb: float,
+                reserve: int = 0, disk_usage=shutil.disk_usage, journal: Journal | None = None) -> dict:
+    """Set the module's handles (HANDLE_CLIP_MAX_S, HANDLE_STILL_S) to the first rung of HANDLE_LADDER whose plates
+    fit the out drive above its floor, with ``reserve`` bytes kept for what the run writes before them (the sound
+    stage). Returns {clip_s, still_s, need, fits}; the last rung when none fits (``check_disk`` then refuses)."""
+    global HANDLE_CLIP_MAX_S, HANDLE_STILL_S
+    prior = route_handles(run_dir)
+    ladder = list(HANDLE_LADDER)
+    if prior is not None:                    # surgical first: an existing route keeps its plates' handles, stepping
+        ladder = [prior] + [r for r in HANDLE_LADDER if r[0] <= prior[0] and r[1] <= prior[1] and r != prior]
+    anchor = R._existing(run_dir)
+    floor = R.drive_floor_gb(anchor, min_free_gb) * 1024 ** 3
+    free = disk_usage(anchor).free
+    tried = []
+    for clip_s, still_s in ladder:
+        HANDLE_CLIP_MAX_S, HANDLE_STILL_S = clip_s, still_s
+        specs = [plate_spec(plan, i) for i in range(len(plan["shots"]))]
+        need, _ = remaining_layers_bytes(plan, Path(run_dir) / "layers" / "plates", specs, asset_hash, env_key)
+        tried.append({"clip_s": clip_s, "still_s": still_s, "need_gb": round(need / 1024 ** 3, 2)})
+        if free - need - reserve >= floor:
+            out = {"clip_s": clip_s, "still_s": still_s, "need": need, "fits": True, "tried": tried}
+            break
+    else:
+        out = {"clip_s": clip_s, "still_s": still_s, "need": need, "fits": False, "tried": tried}
+    if journal is not None and (len(tried) > 1 or not out["fits"]):
+        journal.decision("assembly", f"spare footage: clips {out['clip_s']:g} s, stills {out['still_s']:g} s a side",
+                         "founder ruling 2026-12-12: generous handles where the disk allows; the most generous rung "
+                         "that keeps the out drive above its floor", unit="layers",
+                         evidence={"tried": tried, "free_gb": round(free / 1024 ** 3, 2),
+                                   "reserve_gb": round(reserve / 1024 ** 3, 2), "fits": out["fits"]})
+    return out
+
+
+def route_handles(run_dir: Path) -> tuple[float, float] | None:
+    """The handles an existing route's plates were made with (its layers.json, or the stale copy a run in progress
+    left): its own record when it has one, else read off its plates (stills' heads; clips' longest handle, rounded
+    up to the ladder). None for a new route."""
+    for name in ("layers.json", "layers.json.stale"):
+        p = Path(run_dir) / "layers" / name
+        if not p.is_file():
+            continue
+        lj = json.loads(p.read_text(encoding="utf-8"))
+        h = lj.get("handles") or {}
+        if "clip_s" in h and "still_s" in h:
+            return float(h["clip_s"]), float(h["still_s"])
+        fps = float(lj.get("fps") or 24.0)
+        stills = [p_["head_frames"] / fps for p_ in lj.get("plates") or [] if p_.get("kind") == "archive_still"]
+        clips = [max(p_["head_frames"], p_["tail_frames"]) / fps for p_ in lj.get("plates") or []
+                 if p_.get("kind") == "archive_video"]
+        still_s = round(max(stills), 1) if stills else HANDLE_LADDER[0][1]
+        longest = max(clips) if clips else 0.0
+        clip_s = next((c for c, _ in reversed(HANDLE_LADDER) if c >= longest - 1e-6), HANDLE_LADDER[0][0])
+        return float(clip_s), float(still_s)
+    return None
+
+
 def check_disk(out_dir: Path, need: int, *, min_free_gb: float, disk_usage=shutil.disk_usage) -> dict:
     """Refuse when writing ``need`` bytes would leave the out drive under its floor
     (``drive_floor_gb``: ``min_free_gb``, or D:'s 12 GB when that is higher)."""
@@ -946,6 +1007,7 @@ def write_layers(plan: dict, run_dir: Path, master: Path | None, journal: Journa
     stale_manifest = layers_dir / "layers.json.stale"
     check_washes(plan)                                   # render's scout checks it too, before the master
     _prepare_dir(layers_dir)
+    fit_handles(plan, run_dir, asset_hash, env_key, min_free_gb=min_free_gb, disk_usage=disk_usage, journal=journal)
     specs = [plate_spec(plan, i) for i in range(len(plan["shots"]))]
     need, wp = remaining_layers_bytes(plan, plates_dir, specs, asset_hash, env_key)
     disk = check_disk(run_dir, need, min_free_gb=min_free_gb, disk_usage=disk_usage)
@@ -1078,6 +1140,7 @@ def write_layers(plan: dict, run_dir: Path, master: Path | None, journal: Journa
         "draft": bool(draft),
         "width": plan["W"], "height": plan["H"], "fps": R.fps_of(plan), "fps_rate": _rate(plan),
         "timescale": R.master_timescale(plan), "frames": plan["frames"], "handle_s": HANDLE_S,
+        "handles": {"clip_s": HANDLE_CLIP_MAX_S, "still_s": HANDLE_STILL_S},
         "master": {"file": master.name, "sha256": sha256_file(master)} if master is not None else None,
         "plates": plates,
         "overlay": {"file": OVERLAY_DIR, "pattern": OVERLAY_CODEC["pattern"], "start_number": 0,
