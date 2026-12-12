@@ -21,11 +21,12 @@
 //
 // The trailer is optional. Without --trailer, sources.json declares none, the
 // site hides its Trailer button, and the contract reports the trailer n/a.
-// The packet defaults to D:/document-media/web-packet/<slug> (C: sits at its
-// 10 GB floor). D: is exFAT and once had bitmap corruption, so before any
-// write the script runs `fsutil dirty query` on every drive it writes to
-// (the packet and the render folder) and refuses if one is dirty or the query
-// fails.
+// The packet defaults to DOCUMENT_PACKET_ROOT, else C:/Users/aacri/document-media-c/web-packet/<slug>.
+// D: is exFAT, has had bitmap corruption and I/O errors that hang the machine, so it is never a
+// default and this script never probes it (`fsutil dirty query`) unless VOID_D_DRIVE is set to
+// something other than "off" (its default). Opted in, the probe runs with a short timeout on
+// every drive the release writes to (the packet and the render folder) and refuses if one is
+// dirty or the query fails or times out.
 //
 // --dry-run prints every command and runs none. The site reads sources.json
 // to decide whether the film it serves is the cut it describes
@@ -45,8 +46,12 @@ import { resolveBinPath } from "./lib/run-bin.mjs";
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 export const BUCKET = "document-media";
-/** Where the web packet goes unless --out says otherwise (C: is at its 10 GB floor). */
-export const PACKET_ROOT = "D:/document-media/web-packet";
+/**
+ * Where the web packet goes unless --out says otherwise: DOCUMENT_PACKET_ROOT, else a C: default.
+ * D: is failing (I/O errors, hangs) and is never a default; set DOCUMENT_PACKET_ROOT explicitly to
+ * use it (VOID_D_DRIVE also has to be "on" for the dirty-bit guard below to allow writing to it).
+ */
+export const PACKET_ROOT = process.env.DOCUMENT_PACKET_ROOT || "C:/Users/aacri/document-media-c/web-packet";
 /** wrangler r2 object put refuses a file over 300 MiB (its MAX_UPLOAD_SIZE_BYTES). */
 export const MAX_PUT_BYTES = 300 * 1024 * 1024;
 /** Uploaded in this order: the media first, sources.json last (see above). */
@@ -335,8 +340,18 @@ export function dirtyVerdict(status, stdout) {
   return { ok: false, why: `fsutil dirty query said something else: ${stdout.trim()}` };
 }
 
-/** The exFAT guard: every drive the release writes to that is D: must be clean. Returns the problems. */
-export function driveProblems(paths, run = (drive) => spawnSync("fsutil", ["dirty", "query", drive], { encoding: "utf8", shell: false })) {
+/** Whether anything may probe D: at all: VOID_D_DRIVE defaults to "off", since D: has failed with
+ * I/O errors and hung the machine before; set it to anything else to opt in. */
+export const dDriveProbingEnabled = (env = process.env) => (env.VOID_D_DRIVE ?? "off") !== "off";
+
+/**
+ * The exFAT guard: every drive the release writes to that is D: must be clean. Returns the
+ * problems. Skipped entirely (no drive is even listed, let alone probed) unless VOID_D_DRIVE
+ * opts in; when it does, the real probe still carries a short timeout so a hung D: cannot hang
+ * this script.
+ */
+export function driveProblems(paths, run = (drive) => spawnSync("fsutil", ["dirty", "query", drive], { encoding: "utf8", shell: false, timeout: 5000 }), env = process.env) {
+  if (!dDriveProbingEnabled(env)) return [];
   const drives = [...new Set(paths.map((p) => driveOf(p)).filter((d) => d === "D:"))];
   const problems = [];
   for (const d of drives) {

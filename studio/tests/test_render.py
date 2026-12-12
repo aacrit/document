@@ -466,6 +466,46 @@ def test_a_lowered_floor_is_journaled_only_where_it_takes_effect(tmp_path):
     assert not [e for e in J.read(j.path) if e["kind"] == "human" and e.get("override") == "min_free_gb"]
 
 
+def test_d_output_is_refused_by_default_before_touching_the_drive(monkeypatch):
+    """VOID_D_DRIVE defaults to "off": an output path on D: is refused outright, before
+    _existing, disk_usage or health ever run (D: has failed with I/O errors and hangs before)."""
+    monkeypatch.delenv("VOID_D_DRIVE", raising=False)
+    j = J.Journal(film="pf-d-off")
+    calls = []
+    with pytest.raises(R.Refused, match="VOID_D_DRIVE"):
+        R.preflight(Path("D:/document-media/out"), j,
+                    disk_usage=lambda p: calls.append("disk") or _DU(50),
+                    health=lambda x: calls.append("health"))
+    assert calls == []
+
+
+def test_void_d_drive_on_still_probes_d_when_asked(monkeypatch):
+    class _FakeRoot:
+        anchor = "D:" + chr(92)
+
+    monkeypatch.setenv("VOID_D_DRIVE", "on")
+    monkeypatch.setattr(R, "_existing", lambda p: _FakeRoot())   # never actually stat D:
+    j = J.Journal(film="pf-d-on")
+    ok = R.preflight(Path("D:/document-media/out"), j, disk_usage=lambda p: _DU(50),
+                     health=lambda x: {"health": "Healthy", "operational": "OK"})
+    assert ok["volume"]["health"] == "Healthy"
+
+
+def test_an_explicit_drive_override_skips_the_default_off_gate(tmp_path, monkeypatch):
+    """Existing callers that test the D: health logic against a real tmp_path via an explicit
+    ``drive=`` kwarg (never an actual D: path) are unaffected by the default-off gate."""
+    monkeypatch.delenv("VOID_D_DRIVE", raising=False)
+    j = J.Journal(film="pf-d-explicit")
+    ok = R.preflight(tmp_path, j, disk_usage=lambda p: _DU(50), drive=D_DRIVE,
+                     health=lambda x: {"health": "Healthy", "operational": "OK"})
+    assert ok["volume"]["health"] == "Healthy"
+
+
+def test_volume_health_does_not_probe_by_default(monkeypatch):
+    monkeypatch.delenv("VOID_D_DRIVE", raising=False)
+    assert R.volume_health("D") is None
+
+
 def test_extended_length_d_paths_are_d_for_the_floor_and_the_health_check(tmp_path):
     assert R.drive_letter("\\\\?\\D:\\document-media\\out") == "D:"
     assert R.drive_letter("\\\\.\\d:\\x") == "D:"

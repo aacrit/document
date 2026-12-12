@@ -25,8 +25,9 @@ frame, so every cell shows the true 16:9 window at a legible size.
 One PNG per chapter (a screenplay part), a header (film, chapter, shot ids,
 the plan's sha256) and one row per still; a chapter whose rows would not fit
 one page (MAX_ROWS_PER_PAGE) splits into numbered pages. Nothing is written
-into the film folder: the default output is ``D:/document-media/<slug>-sheets``,
-and the plan itself is asked not to write either (``build_plan``'s
+into the film folder: the default output is ``C:/Users/aacri/document-media-c/<slug>-sheets``
+(D: is failing since 2026-10 and is never a default), and the plan itself is
+asked not to write either (``build_plan``'s
 ``write_overlays=False``: no ``<ledger>.levels.json``; ``DOCUMENT_BOUNDS_CACHE``
 / ``DOCUMENT_SPANS_CACHE`` redirect the clip caches it would otherwise write
 beside the film). Deterministic: fixed fonts, no timestamps drawn or
@@ -595,7 +596,7 @@ def build_sheets(film: Path, *, out_dir: Path | None = None, chapter: str | None
     plan = plan_stills(film, journal, skip_sound_lints=skip_sound_lints, cache_dir=cache_dir)
     sha = plan_sha(film)
     slug = plan.get("slug") or film.name
-    out = Path(out_dir) if out_dir else Path("D:/document-media") / f"{slug}-sheets"
+    out = Path(out_dir) if out_dir else Path("C:/Users/aacri/document-media-c") / f"{slug}-sheets"
     out.mkdir(parents=True, exist_ok=True)
 
     stills = [s for s in plan["shots"] if s.get("_cam") is not None]
@@ -641,7 +642,7 @@ def build_sheets(film: Path, *, out_dir: Path | None = None, chapter: str | None
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m studio.engine.sheets", description=__doc__.split("\n\n")[0])
     ap.add_argument("film", type=Path, help="film folder with screenplay.json and its ledgers")
-    ap.add_argument("--out", type=Path, default=None, help="output folder (default D:/document-media/<slug>-sheets)")
+    ap.add_argument("--out", type=Path, default=None, help="output folder (default C:/Users/aacri/document-media-c/<slug>-sheets)")
     ap.add_argument("--chapter", default=None, help="only this part id")
     ap.add_argument("--skip-sound-lints", action="store_true",
                     help="drop the music cues in memory (never written) so a sheet can be made before the score "
