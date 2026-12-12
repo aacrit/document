@@ -41,7 +41,10 @@
   // nothing. Periods can only be 10 or 60 seconds. namespace_id must be a
   // number unique across the Cloudflare account: /brief assigns it.
   "ratelimits": [
-    { "name": "RL_API", "namespace_id": "7501", "simple": { "limit": 20, "period": 10 } }
+    { "name": "RL_API", "namespace_id": "7501", "simple": { "limit": 20, "period": 10 } },
+    // Media reads (worker/src/guard.ts RL_MEDIA): a film's byte ranges, one
+    // per seek. The zone WAF rule (30 per 10 s per IP) still caps bursts first.
+    { "name": "RL_MEDIA", "namespace_id": "7502", "simple": { "limit": 120, "period": 10 } }
   ],
   // Films, posters and their sources ledgers (R-08: media never enters
   // git). R2 bills past its free tier, so studio/publish caps what is
