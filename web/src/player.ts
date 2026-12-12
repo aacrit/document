@@ -31,6 +31,7 @@ import {
 import { enterFullscreen, exitFullscreen, fullscreenPath, playFromTap, playsFullscreen, restoreInline, type FsOrientation, type FullscreenPath } from "./fullscreen";
 import { cssTimeMs } from "./fullscreen";
 import { byId, el, filmPath, loadSources, mediaUrl, numerals, showReadings, slugOf, withDeeds } from "./site";
+import { recoverNetworkErrors } from "./recover";
 import { countCompletionOnce, reportCoreSuccess } from "./telemetry";
 
 /** An element the film page has below the player, absent in the home page's theatre. */
@@ -533,12 +534,17 @@ function setupVideoEvents(): void {
     if (track && captionsOn) track.mode = "hidden";
     leftFullscreen();
   });
-  const fail = () => {
-    byId("film-error").hidden = false;
-    bigplay.hidden = true;
-  };
-  video.addEventListener("error", fail);
-  video.querySelector("source")?.addEventListener("error", fail);
+  // A failed byte range (a 429, a dropped connection) is retried where the
+  // film was before the error is shown (recover.ts).
+  recoverNetworkErrors(video, {
+    source: video.querySelector("source"),
+    onRetry: () => frame.setAttribute("aria-busy", "true"),
+    onGiveUp: () => {
+      frame.removeAttribute("aria-busy");
+      byId("film-error").hidden = false;
+      bigplay.hidden = true;
+    },
+  });
 }
 
 // ---- #t=, keyboard, house lights ------------------------------------------------------------

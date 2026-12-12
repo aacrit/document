@@ -193,10 +193,33 @@ describe("the account's D1 writes: every ceiling together stays within this prod
 // ---- Per-client rate limit -----------------------------------------------------
 
 describe("per-client rate limit (Workers Rate Limiting binding)", () => {
-  it("every request that reaches the Worker counts against RL_API", () => {
-    for (const [m, p] of [["POST", "/e"], ["POST", "/feedback"], ["GET", "/healthz"], ["GET", "/api/x"], ["GET", "/no-such-path"]]) {
+  it("every request that reaches the Worker counts against RL_API, except media reads", () => {
+    for (const [m, p] of [["POST", "/e"], ["POST", "/feedback"], ["GET", "/healthz"], ["GET", "/api/x"], ["GET", "/no-such-path"], ["POST", "/media/a/film.mp4"]]) {
       expect(limiterFor(m, p)).toBe("RL_API");
     }
+  });
+
+  // 2026-12-11: a film's byte ranges shared RL_API's 20 per 10 s with
+  // everything else; a viewer seeking got a 429 mid-stream and Chrome showed
+  // "The film could not load" (MEDIA_ERR_NETWORK).
+  it("media reads count against their own, wider RL_MEDIA, never RL_API", async () => {
+    for (const m of ["GET", "HEAD"]) {
+      for (const p of ["/media/smallpox-eradication/film.mp4", "/media/a/poster.jpg", "/media/a/captions-en.vtt", "/media/a/sources.json"]) {
+        expect(limiterFor(m, p)).toBe("RL_MEDIA");
+      }
+    }
+    const RL_API = fakeLimiter(0);
+    const RL_MEDIA = fakeLimiter(1000);
+    const MEDIA = { get: async () => null } as unknown as R2Bucket;
+    const env = mockEnv({ RL_API, RL_MEDIA, MEDIA });
+    for (let i = 0; i < 30; i++) {
+      const res = await handle(get("/media/a/film.mp4", { range: `bytes=${i * 100}-${i * 100 + 99}` }), env);
+      expect(res.status).not.toBe(429);
+    }
+    expect(RL_API.keys).toHaveLength(0);
+    expect(RL_MEDIA.keys).toHaveLength(30);
+    // Over RL_MEDIA, a media read is refused like any other request.
+    expect((await handle(get("/media/a/film.mp4"), mockEnv({ RL_MEDIA: fakeLimiter(0), MEDIA }))).status).toBe(429);
   });
 
   it("refuses a client over its limit with 429 and Retry-After, keyed on CF-Connecting-IP, and counts clients apart", async () => {
@@ -241,6 +264,12 @@ describe("per-client rate limit (Workers Rate Limiting binding)", () => {
     expect([10, 60]).toContain(rl!.simple.period);
     expect(rl!.simple.limit).toBe(20);
     expect(rl!.namespace_id).toMatch(/^(\d+|__RL_NAMESPACE_ID__)$/);
+    const media = (wranglerConfig().ratelimits as { name: string; namespace_id: string; simple: { limit: number; period: number } }[]).find((r) => r.name === "RL_MEDIA");
+    expect(media).toBeDefined();
+    expect(media!.simple.period).toBe(10);
+    // Wider than the zone WAF's 30 per 10 s, so the WAF, not the Worker, is what a scrubbing viewer meets first.
+    expect(media!.simple.limit).toBeGreaterThan(30);
+    expect(media!.namespace_id).not.toBe(rl!.namespace_id);
   });
 });
 

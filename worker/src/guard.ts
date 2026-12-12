@@ -18,23 +18,33 @@ export interface RateLimiter {
 }
 
 export interface GuardEnv {
-  /** Every request that reaches the Worker. 20 per 10 s (wrangler.jsonc). */
+  /** Every request that reaches the Worker, except media reads. 20 per 10 s (wrangler.jsonc). */
   RL_API?: RateLimiter;
+  /**
+   * GET/HEAD /media/*: films, posters, captions, sources ledgers. 120 per 10 s
+   * (wrangler.jsonc). A <video> reads its film in byte ranges and a seek opens
+   * a new one, so a viewer scrubbing the timeline sends dozens of ranges in a
+   * few seconds. Under RL_API's 20 one 429 killed playback with
+   * MEDIA_ERR_NETWORK ("The film could not load", 2026-12-11).
+   */
+  RL_MEDIA?: RateLimiter;
 }
 
 export type LimiterName = keyof GuardEnv;
 
 /** Seconds until a limited client should retry: each binding's period (wrangler.jsonc). */
-export const LIMITER_PERIOD_SECONDS: Record<LimiterName, number> = { RL_API: 10 };
+export const LIMITER_PERIOD_SECONDS: Record<LimiterName, number> = { RL_API: 10, RL_MEDIA: 10 };
 
 /**
  * Which limiter a request counts against. Every request that reaches the
  * Worker counts against one: static assets never reach it (wrangler.jsonc's
  * run_worker_first lists only the Worker's routes), so this covers
- * /healthz and unmatched paths too. A product that adds an expensive route
- * (an issue, a lookup that can be enumerated) gives it its own binding here.
+ * /healthz and unmatched paths too. Media reads have their own, wider
+ * binding (RL_MEDIA above): a film's byte ranges must never share the
+ * small API budget with telemetry and feedback.
  */
-export function limiterFor(_method: string, _pathname: string): LimiterName {
+export function limiterFor(method: string, pathname: string): LimiterName {
+  if ((method === "GET" || method === "HEAD") && pathname.startsWith("/media/")) return "RL_MEDIA";
   return "RL_API";
 }
 
