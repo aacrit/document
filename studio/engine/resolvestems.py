@@ -182,8 +182,11 @@ def build(plan: dict, bus: dict, sides: dict, loud: dict, mix_lr: np.ndarray) ->
             shot = shot_at(plan, a, b, sr, kinds=("title",) if rbus == "title" else ("archive_video",)) or \
                 shot_at(plan, a, b, sr)
             name = R.stem_file_name(f"{shot or rbus}-{a}", used)
+            # the programme gain at the region's two joins (one number, or the limiter's envelope there): its handles
+            # carry it on, so a trim into them stays level with what the mix placed (own_handles)
+            edges = (g, g) if isinstance(g, float) else (float(g[max(0, min(a0, n - 1))]), float(g[min(b0, n) - 1]))
             add({"kind": "region", "bus": rbus, "shot": shot, "file": f"{rbus}/{name}.wav", "start_sample": a0,
-                 "content_start_sample": a, "content_end_sample": b}, y, a0)
+                 "content_start_sample": a, "content_end_sample": b, "_gain_edges": edges}, y, a0)
     recs = line_records(plan)
     for ln in bus.get("lines") or []:
         i = int(ln["start_sample"]) if "start_sample" in ln else int(round(ln["start_s"] * sr))
@@ -224,15 +227,15 @@ def own_handles(plan: dict, built: dict, *, reel_audio=None, clip_room=None) -> 
     grid = built["grid_samples"]
     gf = int(round(grid * fps / sr))                       # frames a grid step holds (1 at 24, 5 at 30000/1001)
     by_id = {sh["id"]: sh for sh in plan["shots"]}
-    prog = built["programme"]
-    g = 10 ** (prog["post_gain_db"] / 20) if prog.get("limiter") is None else None
     for f in built["files"]:
+        edges = f.pop("_gain_edges", None)
         if f.get("kind") != "region" or f.get("bus") != "own":
             continue
         sh = by_id.get(f.get("shot"))
         path = ((sh or {}).get("_item") or {}).get("_path")
-        if sh is None or sh.get("kind") != "archive_video" or not path or g is None:
+        if sh is None or sh.get("kind") != "archive_video" or not path or edges is None:
             continue
+        g_head, g_tail = edges
         before, after = clip_room(sh)
         hf = int(min(before, LY.HANDLE_CLIP_MAX_S) * fps) // gf * gf     # whole grid steps, inside the picture's
         tf = int(min(after, LY.HANDLE_CLIP_MAX_S) * fps) // gf * gf
@@ -245,9 +248,12 @@ def own_handles(plan: dict, built: dict, *, reel_audio=None, clip_room=None) -> 
         tail = reel_audio(path, rt1, rt1 + ts / sr, channels=2) if ts else np.zeros((0, 2), np.float32)
         head = np.pad(head, ((max(0, hs - len(head)), 0), (0, 0)))[-hs:] if hs else head
         tail = np.pad(tail, ((0, max(0, ts - len(tail))), (0, 0)))[:ts] if ts else tail
-        f["audio"] = np.concatenate([head * np.float32(g), x, tail * np.float32(g)]).astype(np.float32)   # L, R at unity, as the stems carry them
+        f["audio"] = np.concatenate([head * np.float32(g_head), x, tail * np.float32(g_tail)]).astype(np.float32)
         f["handles"] = {"head_samples": int(hs), "tail_samples": int(ts), "head_frames": int(hf), "tail_frames": int(tf),
-                        "from": "the reel's own sound, at the programme gain (A36 edges only inside the placed part)"}
+                        "gain": [round(float(g_head), 6), round(float(g_tail), 6)],
+                        "from": "the reel's own sound at the programme gain of the join it continues (the limiter's "
+                                "envelope there, held, when the master limiter acted; A36 edges only inside the "
+                                "placed part)"}
 
 
 def bytes_needed(built: dict) -> int:
