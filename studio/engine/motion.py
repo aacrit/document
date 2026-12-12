@@ -1843,6 +1843,60 @@ def overlay_check(L: Layout, text: str, fonts: Fonts) -> float:
                       max_w=L.w(OVERLAY["max_w"]), what="an overlay")
 
 
+# The speaker footer (founder ruling 2026-12-11, ``studio.engine.footer``): the name only (A56), small, bottom left
+# on the lower third's own left edge and the provenance mark's own bottom inset, so it never meets the mark (bottom
+# right), the watermark (top right) or a subtitle (raised above it). It springs out of the lower third's name as that
+# lets go (``settle``), and with reduced motion it cuts.
+FOOT = dict(size=2.0, bottom=95.0, a=0.82, wash=0.30, wash_pad=6.0, max_w=40.0, exit=0.4, enter=0.3)
+FOOT_SPRING = SETTLE
+
+
+def footer_layout(L: Layout, name: str, fonts: Fonts) -> dict:
+    """The footer at rest: {font, size_px, baseline, top, x, w}; refuses a name wider than FOOT.max_w (E15)."""
+    px = L.px(FOOT["size"])
+    f = _font(fonts.display, px)
+    w = check_text(name, f, None, max_w=L.w(FOOT["max_w"]), what="a speaker footer")
+    baseline = L.h(FOOT["bottom"]) - px * 0.22
+    return {"font": f, "size_px": px, "baseline": baseline, "top": baseline - px * 0.9, "x": L.w(LT["x"]), "w": w}
+
+
+def footer_top(L: Layout, name: str, fonts: Fonts) -> float:
+    """The footer's top edge (px), for raising a subtitle above it."""
+    return footer_layout(L, name, fonts)["top"] - L.h(FOOT["wash_pad"] / 4.0)
+
+
+def footer_frame(img: Image.Image, t: float, *, start: float, end: float, name: str, fonts: Fonts,
+                 shrink_from: tuple | None = None, reduced: bool = False) -> Image.Image:
+    """Draw the speaker footer at time t, on screen over [start, end). ``shrink_from`` is the lower third (lines,
+    kind, flag) it springs out of: its name's size and baseline move to the footer's on ``settle``; otherwise (or
+    with ``reduced``) it fades in over FOOT.enter, or simply cuts in with ``reduced``. It lets go over FOOT.exit."""
+    base = _as_rgba(img)
+    if t < start or t >= end:
+        return base
+    L = Layout(*base.size)
+    lay = footer_layout(L, name, fonts)
+    k_out = let_go(t, end, FOOT["exit"])
+    size, baseline, a_in = float(lay["size_px"]), lay["baseline"], 1.0
+    if not reduced:
+        if shrink_from is not None:
+            els, _ = lower_third_layout(L, shrink_from[0], fonts, shrink_from[1], shrink_from[2])
+            nm = next(e for e in els if e["kind"] == "name")
+            p = clamp01(FOOT_SPRING.progress(t - start))
+            size = nm["size"] + (size - nm["size"]) * p
+            baseline = nm["baseline"] + (baseline - nm["baseline"]) * p
+        else:
+            a_in = clamp01((t - start) / FOOT["enter"])
+    alpha = clamp01(a_in * k_out)
+    f = lay["font"] if abs(size - lay["size_px"]) < 0.5 else _font(fonts.display, max(1, round(size)))
+    top = baseline - size * 0.9
+    wash_w = min(100.0, (lay["x"] + f.getlength(name)) / L.W * 100.0 + FOOT["wash_pad"])
+    out = Image.alpha_composite(base, _wash(L, top, alpha, peak=FOOT["wash"], width=wash_w))
+    layer = Image.new("RGBA", base.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    d.text((lay["x"], baseline), name, font=f, fill=_rgba(PALETTE["mark_text"], FOOT["a"] * alpha), anchor="ls")
+    return Image.alpha_composite(out, layer)
+
+
 def lower_third_top(L: Layout, lines, fonts: Fonts, kind="speaker", flag=None) -> float:
     """Top edge (px) of a lower third's block, for raising a subtitle above it."""
     return lower_third_layout(L, lines, fonts, kind, flag)[1]
