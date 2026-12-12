@@ -488,12 +488,22 @@ def framing_at(cam: dict, t: float, dur: float, fps: float | None = None) -> dic
     pieces = law_table(cam, dur)
     if not pieces:
         return raw_framing_at(cam, t, dur)
-    pc = next((p for p in pieces if p["a"] - 1e-9 <= t < p["b"]), pieces[-1])
+    pc = next((p for p in pieces if p["a"] - 1e-9 <= t < p["b"]), pieces[0] if t < 0 else pieces[-1])
     if not pc["moves"]:
         return dict(pc["fs"][0])
     pos, origin, unit, keep = _placed(pc, fps or cam.get("fps"))
     ds = [pc["cum"][i] for i in keep]
-    phi = min(max((t - origin) / unit, pos[0]), pos[-1])
+    phi = (t - origin) / unit
+    slopes = None
+    # the handles (a plate's frames before the shot's first and after its last): the move carries on at its end speed,
+    # past the edge, as if it had started before the in point and runs on after the out point
+    if phi < pos[0] and pc is pieces[0]:
+        slopes = _pchip_slopes(pos, ds)
+        return _extend(pc, 0, slopes[0] * (phi - pos[0]))
+    if phi > pos[-1] and pc is pieces[-1]:
+        slopes = _pchip_slopes(pos, ds)
+        return _extend(pc, len(pc["fs"]) - 1, slopes[-1] * (phi - pos[-1]))
+    phi = min(max(phi, pos[0]), pos[-1])
     target = min(max(_travel_at(pos, ds, _pchip_slopes(pos, ds), phi), 0.0), ds[-1])
     cum, fs = pc["cum"], pc["fs"]
     lo, hi = 0, len(cum) - 1
@@ -513,6 +523,23 @@ def framing_at(cam: dict, t: float, dur: float, fps: float | None = None) -> dic
         return dict(f0)
     return {"z": f0["z"] * (f1["z"] / f0["z"]) ** u, "x": f0["x"] + (f1["x"] - f0["x"]) * u,
             "y": f0["y"] + (f1["y"] - f0["y"]) * u}
+
+
+def _extend(pc: dict, i: int, q: float) -> dict:
+    """The framing ``q`` travel past the piece's end sample ``i`` (0: before its first, negative q; last: after its last),
+    along the path's own direction at that end, its zoom held inside the range the plan itself used."""
+    fs = pc["fs"]
+    j = next((k for k in (range(1, len(fs)) if i == 0 else range(len(fs) - 2, -1, -1))
+              if _step(fs[i], fs[k]) > 1e-9), None)
+    if j is None:
+        return dict(fs[i])
+    a, b = (fs[i], fs[j]) if i == 0 else (fs[j], fs[i])        # the direction of travel at that end
+    d = _step(a, b)
+    z0 = fs[i]["z"]
+    ux, uy, ul = (b["x"] - a["x"]) / d, (b["y"] - a["y"]) / d, math.log(b["z"] / a["z"]) / d
+    zs = [f["z"] for f in fs]
+    z = min(max(z0 * math.exp(ul * q), min(zs)), max(zs))
+    return {"z": z, "x": fs[i]["x"] + ux * q, "y": fs[i]["y"] + uy * q}
 
 
 def motion_check(cam: dict, dur: float, fps: float, *, ease_ratio: float = 0.5, rest_ratio: float = 0.2) -> dict:

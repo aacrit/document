@@ -54,7 +54,11 @@ from studio.engine import titles as TS
 from studio.engine.journal import Journal, sha256_file
 
 LAYERS_VERSION = 2                  # 2: x264 plates, the overlay a PNG sequence, the master optional (the Resolve route)
-HANDLE_S = 1.0                      # each side of a shot, where its source allows (architecture.md Phase 2)
+HANDLE_S = 1.0                      # each side of a card, a black or a title (architecture.md Phase 2)
+# Founder request 2026-12-11 ("do i have access to the entire archival clip?"): handles a trim can use in Resolve
+HANDLE_STILL_S = 10.0               # each side of a still: the move carried on through them (the camera law)
+HANDLE_CLIP_MAX_S = 30.0            # each side of a clip: to its reel's own scene cut, at most this
+SCENE_THRESHOLD = 0.3               # ffmpeg's scene score over which a frame starts a new scene
 PLATE_CODEC = {"codec": "libx264", "profile": "high", "preset": "veryfast", "crf": 12, "pix_fmt": "yuv420p",
                "gop_s": 1.0, "name": "H.264 High 4:2:0 (x264 crf 12, 1 s GOP)"}
 OVERLAY_CODEC = {"codec": "png", "format": "png_sequence", "pix_fmt": "rgba", "compress_level": 3,
@@ -106,20 +110,77 @@ def dissolve_out_frames(plan: dict, i: int) -> int:
 
 
 def clip_room(s: dict) -> tuple[float, float]:
-    """Seconds of an archival clip's source before its in point and after its
-    out point that can be read: the reel's own, or its cached span's (A26),
-    which keeps SPAN_PAD_S either side. (0, 0) when the source's length is unknown."""
+    """Seconds of an archival clip's source before its in point and after its out point that its handles may hold: to
+    the reel's own scene cut either side (``scene_room``), at most HANDLE_CLIP_MAX_S, read from the reel itself (not the
+    cached span, A26) when the reel is on disk, else what the span holds. (0, 0) when the source's length is unknown."""
     v = s.get("_video") or {}
     reel = float((v.get("probe") or {}).get("duration_s") or 0.0)
     if reel <= 0:
         return 0.0, 0.0
+    in_s, out_s = float(s["in_s"]), float(s["in_s"]) + float(s["_dur"])
+    path = (s.get("_item") or {}).get("_path")
+    if path and Path(path).is_file():
+        head, tail = scene_room(Path(path), in_s, out_s, reel)
+        return min(head, in_s), min(tail, max(0.0, reel - out_s))
     start, end = 0.0, reel
     sp = s.get("_span")
     if sp:
         start = float(sp["offset_s"])
         req = sp.get("requested") or [s["in_s"], s["out_s"]]
         end = min(reel, float(req[1]) + float(sp.get("pad_s") or 0.0))
-    return max(0.0, float(s["in_s"]) - start), max(0.0, end - float(s["in_s"]) - float(s["_dur"]))
+    return max(0.0, in_s - start), max(0.0, end - out_s)
+
+
+_SCENES: dict = {}
+
+
+def _scene_cache_file() -> Path | None:
+    d = os.environ.get("DOCUMENT_SPANS_CACHE")
+    return Path(d) / "scenes.json" if d else None
+
+
+def _cuts(path: Path, start: float, length: float) -> list[float]:
+    """Reel times of the scene cuts ffmpeg finds in [start, start + length), at a small size."""
+    if length <= 0:
+        return []
+    cmd = [R.ffmpeg(), "-hide_banner", "-nostats", "-threads", "1", "-ss", f"{start:.3f}", "-t", f"{length:.3f}",
+           "-i", str(path), "-an", "-vf", f"scale=160:-2,select='gt(scene,{SCENE_THRESHOLD})',showinfo", "-f", "null", "-"]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    return [start + float(m) for m in re.findall(r"pts_time:([0-9.]+)", r.stderr or "")]
+
+
+def scene_room(path: Path, in_s: float, out_s: float, reel_s: float, cap: float = HANDLE_CLIP_MAX_S) -> tuple[float, float]:
+    """Seconds from the in point back to the reel's last scene cut before it, and from the out point on to its first
+    after it, each at most ``cap`` (and the reel's own ends). Cached by the reel's size and time and the span."""
+    st = path.stat()
+    key = f"{path.name}|{st.st_size}|{int(st.st_mtime)}|{in_s:.3f}|{out_s:.3f}|{cap:g}|{SCENE_THRESHOLD:g}"
+    if key in _SCENES:
+        return _SCENES[key]
+    cf = _scene_cache_file()
+    disk = {}
+    if cf is not None and cf.is_file():
+        try:
+            disk = json.loads(cf.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            disk = {}
+    if key in disk:
+        _SCENES[key] = tuple(disk[key])
+        return _SCENES[key]
+    a = max(0.0, in_s - cap)
+    before = [c for c in _cuts(path, a, in_s - a) if c < in_s - 1e-3]
+    head = in_s - max(before) if before else in_s - a
+    b = min(reel_s, out_s + cap)
+    after = [c for c in _cuts(path, out_s, b - out_s) if c > out_s + 1e-3]
+    tail = min(after) - out_s if after else b - out_s
+    _SCENES[key] = (round(head, 3), round(tail, 3))
+    if cf is not None:
+        try:
+            disk[key] = list(_SCENES[key])
+            cf.parent.mkdir(parents=True, exist_ok=True)
+            cf.write_text(json.dumps(disk, indent=0), encoding="utf-8")
+        except OSError:
+            pass
+    return _SCENES[key]
 
 
 def plate_spec(plan: dict, i: int, handle_s: float = HANDLE_S) -> dict:
@@ -134,11 +195,12 @@ def plate_spec(plan: dict, i: int, handle_s: float = HANDLE_S) -> dict:
     tail's final length is known only once read (a source can end early)."""
     s = plan["shots"][i]
     fps = R.fps_of(plan)
-    h = handle_frames(plan, handle_s)
     n = s["f1"] - s["f0"]
     d = dissolve_out_frames(plan, i)
     clip = s["kind"] == "archive_video"
+    moving = s.get("_cam") is not None and not TS.is_title(s) and s["kind"] not in ("card", "black")
     if clip:
+        h = handle_frames(plan, HANDLE_CLIP_MAX_S if handle_s == HANDLE_S else handle_s)
         before, after = clip_room(s)
         content = n + d                                   # frames of its own picture the master shows
         after = max(0.0, after + float(s["_dur"]) - content / fps)     # past the last frame the master shows
@@ -146,7 +208,13 @@ def plate_spec(plan: dict, i: int, handle_s: float = HANDLE_S) -> dict:
         extra = min(max(0, h - d), int(math.floor(after * fps + 1e-6)))
         head_from = "source" if head else "none"
         tail_from = "source" if extra else ("dissolve" if d else "none")
+    elif moving:                                          # a still: its camera carried on through the handles
+        h = handle_frames(plan, HANDLE_STILL_S if handle_s == HANDLE_S else handle_s)
+        head, extra = h, max(0, h - d)
+        head_from = "camera"
+        tail_from = "camera" if extra else ("dissolve" if d else "none")
     else:
+        h = handle_frames(plan, handle_s)
         head, extra = h, max(0, h - d)
         head_from = "frozen"
         tail_from = "frozen" if extra else ("dissolve" if d else "none")
@@ -157,12 +225,88 @@ def plate_spec(plan: dict, i: int, handle_s: float = HANDLE_S) -> dict:
             "frames": head + n + tail, "head_from": head_from, "tail_from": tail_from, "handle_frames": h}
 
 
+# A plate's key is its own render recipe (CoS ruling 2026-12-11, "surgical first"): what its pixels are made from, never
+# the whole engine's hash, so an engine change re-renders only the shots whose recipe it changes.
+PLATE_RECIPE_V = 3
+_CODE: dict = {}
+
+
+def _code_of(*objs) -> str:
+    """The sha256 of the source of the functions (or modules) a plate's pixels are drawn by."""
+    import inspect
+    key = tuple(getattr(o, "__qualname__", getattr(o, "__name__", str(o))) for o in objs)
+    if key not in _CODE:
+        _CODE[key] = hashlib.sha256("\n".join(inspect.getsource(o) for o in objs).encode()).hexdigest()[:16]
+    return _CODE[key]
+
+
+def _pixel_code(kind: str) -> str:
+    """The drawing code a plate of this kind runs (its own functions, not the engine)."""
+    from studio.engine import levels as LV
+    from studio.engine import overlays as OV
+    common = (R.Pictures.shot, M.fit_still, M.still_view, LV.apply)
+    if kind in ("card", "black"):
+        return _code_of(R.Pictures.card, M)                    # a card is drawn by motion.py's card kit
+    if kind == "archive_video":
+        return _code_of(*common, R.Pictures.video, R.Pictures.fit_video, R.VideoReader, R.clip_file)
+    if kind == "title":
+        return _code_of(R.Pictures.title, TS)
+    return _code_of(*common, R.Pictures.still, OV.draw)
+
+
+_TIMING = {"start_s", "f0", "f1", "dur_s", "_dur", "transition_in", "mark", "label", "why", "_part", "_part_kind",
+           "_first_in_part", "_card_fill", "lower_third", "lower_thirds"}
+
+
+def _shot_inputs(s: dict) -> dict:
+    """The shot's own picture inputs: its fields, not where it sits on the film or what is drawn over it."""
+    out = {}
+    for k, v in s.items():
+        if k in _TIMING or k in ("_cam", "_item", "_span"):
+            continue
+        out[k] = v
+    item = s.get("_item") or {}
+    out["_item"] = {k: v for k, v in item.items() if k not in ("_path", "regions", "people", "roi", "why", "notes")}
+    return out
+
+
+def framing_samples(plan: dict, i: int, spec: dict) -> str | None:
+    """The sha256 of the camera's framing at every frame the plate holds (head, record and tail), as drawn."""
+    from studio.engine import overlays as OV
+    s = plan["shots"][i]
+    cam = s.get("_cam")
+    if not cam:
+        return None
+    fps = R.fps_of(plan)
+    dur = float(s["_dur"])
+    h = hashlib.sha256()
+    for k in range(-spec["head_frames"], spec["record_frames"] + spec["tail_frames"]):
+        f = OV.framing_at(cam, k / fps, dur, fps)
+        h.update(("%.7f %.7f %.7f;" % (f["z"], f["x"], f["y"])).encode())
+    h.update(str(cam.get("clamp")).encode())
+    return h.hexdigest()[:24]
+
+
+def plate_recipe(plan: dict, i: int, spec: dict, asset_hash: dict, env_key: dict | None) -> dict:
+    """Everything a plate's pixels come from: the source (its file's sha256, or its cached span's), the shot's own
+    picture inputs, the framing at each plate frame, the frame size and rate, the handles, the codec and the code
+    that draws its kind."""
+    s = plan["shots"][i]
+    kind = "title" if TS.is_title(s) else s["kind"]
+    span = s.get("_span") or {}
+    return {"v": PLATE_RECIPE_V, "W": plan["W"], "H": plan["H"], "fps": _rate(plan), "kind": kind,
+            "source": span.get("sha256") or asset_hash.get(s.get("asset")),
+            "shot": _shot_inputs(s), "framings": framing_samples(plan, i, spec),
+            "spec": {k: spec[k] for k in ("head_frames", "tail_frames", "dissolve_out_frames", "head_from", "tail_from",
+                                         "record_frames")},
+            "codec": PLATE_CODEC, "ffmpeg": (env_key or {}).get("ffmpeg"),
+            "fonts": (env_key or {}).get("fonts") if kind in ("card", "black") else None,
+            "code": _pixel_code(kind), "resample": M.RESAMPLE}
+
+
 def plate_key(plan: dict, i: int, spec: dict, asset_hash: dict, env_key: dict | None) -> str:
-    """The plate's cache key: the shot's segment key (its pictures, ffmpeg,
-    the fonts, the engine), the layers' version and code, and its handles."""
-    rec = {"segment": R.shot_key(plan, i, asset_hash, env_key), "layers": LAYERS_VERSION, "code": _CODE_HASH,
-           "spec": {k: spec[k] for k in ("head_frames", "tail_frames", "dissolve_out_frames", "head_from", "tail_from")},
-           "codec": PLATE_CODEC}
+    """The plate's cache key: its own render recipe (``plate_recipe``), never the engine's hash."""
+    rec = plate_recipe(plan, i, spec, asset_hash, env_key)
     return hashlib.sha256(json.dumps(rec, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
@@ -394,8 +538,11 @@ class _Encoder:
 def _handle_reader(s: dict, from_s: float, frames: int, fps: float) -> R.VideoReader:
     """A reader of ``frames`` of the clip's source from ``from_s`` seconds after
     its in point (negative: before it), conformed and fitted as the shot's
-    own frames are."""
-    return R.VideoReader(dict(s, in_s=float(s["in_s"]) + from_s, _dur=frames / fps), 0.0)
+    own frames are: from the reel itself when it is on disk (a long handle
+    runs past a cached span's pad, A26), else from the span."""
+    path = (s.get("_item") or {}).get("_path")
+    reel = {"_span": None} if path and Path(path).is_file() else {}
+    return R.VideoReader(dict(s, in_s=float(s["in_s"]) + from_s, _dur=frames / fps, **reel), 0.0)
 
 
 def plate_frames(plan: dict, i: int, spec: dict):
@@ -416,10 +563,13 @@ def plate_frames(plan: dict, i: int, spec: dict):
         if head and clip:
             r = _handle_reader(s, -head / fps, head, fps)
             readers.append(r)
-            for j in range(head):
-                yield pics.fit_video(s, r.frame(j / fps), 0.0)
+            for j in range(head):                       # its camera (a FILL) carried on before the in point
+                yield pics.fit_video(s, r.frame(j / fps), (j - head) / fps)
             if r.held:
                 raise R.EncodeError(f"plate {s['id']}: the source ended inside the head handle ({r.held} frames held)")
+        elif head and spec.get("head_from") == "camera":
+            for j in range(head):                       # a still: the move carried on before the in point
+                yield pics.shot(i, (j - head) / fps)
         elif head:
             first = R.Pictures(plan)
             side.append(first)
@@ -446,7 +596,11 @@ def plate_frames(plan: dict, i: int, spec: dict):
                     got["held"] = r.held
                     break
                 got["tail_frames"] += 1
-                yield pics.fit_video(s, fr, end_tl)
+                yield pics.fit_video(s, fr, end_tl + j / fps)
+        elif extra and spec.get("tail_from") == "camera":
+            for j in range(extra):                      # a still: the move carried on after the out point
+                got["tail_frames"] += 1
+                yield pics.shot(i, (n + d + j) / fps)
         elif extra:
             for _ in range(extra):
                 got["tail_frames"] += 1
@@ -600,7 +754,7 @@ def overlay_key(plan: dict) -> str:
     A pass whose overlay/index.json carries this key is reused, not drawn again: a sound-only re-run of the Resolve
     route keeps its overlay."""
     rec = {k: plan.get(k) for k in OVERLAY_PLAN_KEYS}
-    rec["code"] = [_CODE_HASH, R.ENGINE_HASH,
+    rec["code"] = [_code_of(R.draw_overlays, R.overlays_drawn), _code_of(M),
                    hashlib.sha256((Path(__file__).parent / "overlays.py").read_bytes()).hexdigest()[:12]]
     return hashlib.sha256(json.dumps(rec, sort_keys=True, default=_key_default).encode()).hexdigest()
 
