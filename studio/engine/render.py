@@ -11035,6 +11035,9 @@ def render(film: Path | str, out: Path | str | None = None, *, height: int = 108
                 else:
                     layers_manifest = LY.write_layers(plan, run_dir, None, journal, asset_hash=asset_hash,
                                                       env_key=env_key, workers=n, min_free_gb=min_free_gb, draft=draft)
+            if write_stems and (run_dir / "stems" / "stems.json").is_file():   # muted reels (founder 2026-12-12)
+                from studio.engine import reels as RL
+                RL.write(run_dir, plan, journal, gain_db=stems_post_gain(loud)[0])
         if no_master:
             journal.decision("assembly", "--no-master: no segments and no master; the post-render checks run on the "
                              "Resolve export (--finish)", "founder ruling 2026-12-10: every unstarted film finishes in "
