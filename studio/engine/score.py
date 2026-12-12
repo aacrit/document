@@ -30,6 +30,13 @@ from pathlib import Path
 
 import numpy as np
 
+
+def _off_d(p) -> bool:
+    """A path the house may read: never one on D: unless VOID_D_DRIVE is set (D: has failed with I/O errors; founder
+    2026-12-05, CoS 2026-12-11). Another film's registry can still name D: files; they are skipped, never stat()ed."""
+    import os
+    return str(p).replace("/", "\\")[:2].upper() != "D:" or os.environ.get("VOID_D_DRIVE", "off") != "off"
+
 RATE = 48000
 DIALOGUE_LUFS = -20.0               # render.DIALOGUE_LUFS (A13): every synthetic line is levelled to this
 FEATURE_LUFS = -26.0                # the motif and a palette cue (a recording heard for itself): render.MUSIC_LUFS
@@ -1809,6 +1816,9 @@ def reuse_check(film: Path, play: dict, registry: list[dict] | None = None,
             if r.get("slug") != slug:
                 unlocated.append(r.get("slug"))
             continue
+        if not _off_d(sp):
+            problems.append({"film": r.get("slug"), "screenplay": str(sp), "from": r["from"], "why": "on D: (not read)"})
+            continue
         if not sp.exists():
             problems.append({"film": r.get("slug"), "screenplay": str(sp), "from": r["from"]})
             continue
@@ -1819,7 +1829,7 @@ def reuse_check(film: Path, play: dict, registry: list[dict] | None = None,
             continue
         checked.append(other.get("slug"))
         for cid, p, is_take in _film_layer_wavs(sp.parent, other):
-            if p.exists():
+            if _off_d(p) and p.exists():
                 w, h = audio_hashes(p, room=is_take)
                 theirs.setdefault(w, []).append({"film": other.get("slug"), "cue": cid, "wav": p.name, "match": "whole"})
                 if h:
@@ -1827,7 +1837,7 @@ def reuse_check(film: Path, play: dict, registry: list[dict] | None = None,
                                                                "match": "first 5 s"})
     out = []
     for cid, p, *take in (_film_layer_wavs(film, play) if mine is None else mine):
-        if not p.exists():
+        if not _off_d(p) or not p.exists():
             continue
         is_take = bool(take and take[0])
         w, h = audio_hashes(p, room=is_take)
