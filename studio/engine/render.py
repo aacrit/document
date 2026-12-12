@@ -1851,6 +1851,49 @@ TOUR_WPS = 2.6                      # words a second, to place a line with no ta
 ML_UPSCALERS_OFF = (None, False, "", "none", "lanczos", "bicubic", "bilinear", "plain")
 
 
+def archival_sync(shots: list[dict], lines: list[dict], fps: float) -> list[dict]:
+    """Every archival line that plays its own reel over a picture shot of that same reel, with how far the two
+    disagree on the reel's time at the record time they share (seconds; positive: the sound is late). A picture fix
+    (a slate trim, a pre-lap) that moves one in-point and not the other is the mismatch (CoS 2026-12-12)."""
+    out = []
+    for ln in lines:
+        if not (ln.get("archival_audio") and ln.get("clip")) or ln.get("in_s") is None or ln.get("out_s") is None:
+            continue
+        a = float(ln["start_s"])
+        b = a + float(ln["out_s"]) - float(ln["in_s"])
+        for s in shots:
+            if s.get("asset") != ln["clip"] or s.get("in_s") is None or s.get("kind") != "archive_video":
+                continue
+            s0 = float(s["start_s"])
+            s1 = s0 + float(s.get("_dur") or (float(s.get("out_s") or s["in_s"]) - float(s["in_s"])))
+            if min(b, s1) - max(a, s0) <= 0:
+                continue
+            mis = (a - s0) - (float(ln["in_s"]) - float(s["in_s"]))
+            out.append({"line": ln["id"], "shot": s["id"], "reel": ln["clip"], "mismatch_s": round(mis, 4),
+                        "mismatch_frames": round(mis * fps, 2)})
+    return out
+
+
+def archival_sync_lint(lint, shots: list[dict], lines: list[dict], fps: float) -> None:
+    """archival-sync (blocking): an archival line and the picture of its own reel agree on the reel's time to within
+    half a frame wherever they play together. A founder-approved lip-sync nudge declares itself on the line
+    (``sync_nudge_frames``, with its ruling) and is allowed exactly that offset. Whether the source itself is in sync
+    is a reviewer's look, not a lint (``archival-sync-source``)."""
+    rows = archival_sync(shots, lines, fps)
+    nudge = {ln["id"]: ln.get("sync_nudge_frames") for ln in lines if ln.get("sync_nudge_frames") is not None}
+    for r in rows:
+        allowed = float(nudge.get(r["line"]) or 0.0)
+        ok = abs(r["mismatch_frames"] - allowed) <= 0.5
+        lint("archival-sync", ok, unit=r["line"], grammar="A26, A36 (CoS 2026-12-12)",
+             evidence=dict(r, allowed_frames=allowed, fix=None if ok else
+                           "move the line's in-point (or its start) with the picture's: one reel time for both"))
+    if rows:
+        lint("archival-sync-source", True, unit="film", severity="warn", grammar="reviewer (CoS 2026-12-12)",
+             evidence={"pairs": len(rows), "note": "the lint proves picture and line share the reel's time; it cannot "
+                       "see a source that is out of sync in itself (RW 4.3, NARA's own upload, about 6 frames): "
+                       "look at each archival speaker's lips once"})
+
+
 def speaker_footers(lint, play: dict, film: Path, lines: list[dict], speakers: dict, lower_thirds: list[dict],
                     overlays: list[dict], *, draft: bool = False) -> list[dict]:
     """The founder's ruling of 2026-12-11 (``studio.engine.footer``): every speaker lower third whose voice plays on
@@ -4073,6 +4116,7 @@ def build_plan(film: Path, *, W: int, H: int, burn_subtitles: bool, journal: Jou
         tv_problems, tv_ev = NR.manifest_problems(film, lines, nv_declared)
         lint("narrator-takes-voiced", not tv_problems, unit="narrator", grammar="A57",
              evidence=dict(tv_ev, problems=tv_problems[:20], refused=len(tv_problems)))
+    archival_sync_lint(lint, shots, lines, fps)
     footers = speaker_footers(lint, play, film, lines, speakers, lower_thirds, overlays, draft=draft)
     if lint_fail:
         raise Refused("lint failed: " + "; ".join(lint_fail))
