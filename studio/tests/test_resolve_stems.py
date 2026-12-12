@@ -167,13 +167,20 @@ def test_write_refuses_a_stems_folder_that_is_not_ours(tmp_path):
     assert (tmp_path / "stems" / "notes.txt").read_text(encoding="utf-8") == "mine"
 
 
-def _with_handles(before, after, fps_rate="24"):
+def _with_handles(before, after, fps_rate="24", loud=None, bump=False):
     """The 4 s film built, then own_handles over a fake reel: S1 plays the reel from 7.0 s and the reel's sound at
     reel time t is the constant t (so a handle's samples say where in the reel they came from)."""
     bus, sides, mix_lr = _bus(fps_rate)
+    if bump:                                   # a peak the master limiter must catch, inside the clip's own sound
+        sides["clips_mid"][20000:20040] = 0.9
+        sides["clips"][20000:20040] = 0.0
+        bus["clips"] = sides["clips_mid"] + sides["title_mid"]
+        mix_lr = (ST.centre(bus["voice"]) + ST.from_ms(sides["clips_mid"], sides["clips"])
+                  + ST.from_ms(sides["title_mid"], sides["title"]) + ST.from_ms(bus["music_ducked"], sides["music_ducked"])
+                  + ST.from_ms(bus["amb"], sides["amb"])).astype(np.float32)
     plan = _plan(fps_rate)
     plan["shots"][0].update(in_s=7.0, _item={"_path": "reel.mp4"})
-    built = RS.build(plan, bus, sides, {"normalised": True, "input_i": -24.0, "limiter": None}, mix_lr)
+    built = RS.build(plan, bus, sides, loud or {"normalised": True, "input_i": -24.0, "limiter": None}, mix_lr)
 
     def reel_audio(path, a, b, channels=2):
         k = int(round((b - a) * SR))
@@ -226,3 +233,28 @@ def test_finish_reads_a_handled_region_as_its_visible_part(tmp_path):
                        "handles": {"head_samples": 100, "tail_samples": 100}}]}
     prog = F.stems_programme(tmp_path, sj)
     assert np.all(prog[50:150] == 0.25) and not prog[:50].any() and not prog[150:].any()
+
+
+def test_a_limited_programme_still_gets_its_handles_at_the_envelope_of_each_join():
+    """MS 2026-12-12: the master limiter acted (0.59 dB) and no region got handles. Now each handle carries the
+    resolve envelope's gain at the join it continues, held, so a trim into it stays level; the visible sum holds."""
+    loud = {"normalised": True, "input_i": -24.0,
+            "limiter": {"attempts": [{"measured": {"input_i": -19.0}}], "pre_gain_db": 5.0, "ceiling_dbtp": -2.0,
+                        "file": "work/mix-limited.wav"}}
+    plan, built, mix_lr = _with_handles(3.0, 3.0, loud=loud, bump=True)
+    assert built["programme"]["limiter"]["resolve_envelope"]["max_reduction_db"] > 0
+    own = next(f for f in built["files"] if f.get("bus") == "own")
+    hd = own["handles"]
+    assert hd["head_samples"] > 0 and hd["tail_samples"] > 0 and len(hd["gain"]) == 2
+    assert all("_gain_edges" not in f for f in built["files"])
+    t0 = 7.0 + own["start_sample"] / SR
+    np.testing.assert_allclose(own["audio"][hd["head_samples"] - 1, 0], (t0 - 1 / SR) * hd["gain"][0], rtol=1e-5)
+    trimmed = []
+    for f in built["files"]:
+        h = f.get("handles") or {}
+        trimmed.append(dict(f, audio=f["audio"][h.get("head_samples", 0): len(f["audio"]) - h.get("tail_samples", 0)]))
+    want = built["sum_error"]
+    assert want < 1e-6
+    total = _placed_sum({"files": trimmed}, len(mix_lr))
+    g, _ = RS.programme_gain(loud, mix_lr)
+    assert np.max(np.abs(total - mix_lr * g[:, None])) < 1e-6
