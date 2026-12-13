@@ -60,22 +60,40 @@
    "voice": {
     "id": "qwen3-tts:arthur-henderson:6242",
     "engine": "qwen3-tts",
-    "model": "hexgrad/Kokoro-82M speaks a reference paragraph in a regional-English voice or fixed blend (synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
+    "model": "hexgrad/Kokoro-82M speaks a reference paragraph in a regional-English voice or fixed blend (synthetic), its pitch moved by PSOLA (Praat, formants kept); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
     "licence": "Apache-2.0",
     "presents": "m",
     "reference_audio": "synthetic",
     "seed": 6242,
-    "accent_reference": "br-m_bm_lewis_+1.wav",
+    "accent_reference": "br-m_bm_lewis.wav",
+    "reference_processing": "br-m_bm_lewis, +1 st by PSOLA (94 -> 100 Hz; was the phase-vocoder brpool br-m_bm_lewis_+1)",
     "description": "A man in his early fifties, speaking with a natural educated English, faintly northern accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: a junior minister answering at the despatch box, careful and guarded. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
     "status": "cast",
-    "reference_sha256": "7c4253c5e85023f8",
+    "reference_sha256": "46dbdb5ba93bd169",
     "measured": {
-     "mos": 4.434,
      "accent_class": "england",
      "accent_posterior": 1.0,
      "words_pass_rate": 1.0,
-     "f0_median_hz": 86.4,
-     "why": "MOS 4.434, england accent posterior 1.0, words 100% of 3 lines pass"
+     "dry2_decay_ms": [
+      [
+       190,
+       520
+      ],
+      [
+       220,
+       380
+      ],
+      [
+       240,
+       440
+      ]
+     ],
+     "voice_clean_floor_dbfs": [
+      -95.48,
+      -143.33,
+      -134.99
+     ],
+     "why": "dry2 (founder 2026-12-12): the phase-vocoder reference was the echo; re-taken from a PSOLA reference of the same Kokoro voice. Lines: V:R-A4, V:R-B, V:R-A2"
     }
    }
   },
@@ -127,22 +145,30 @@
    "voice": {
     "id": "qwen3-tts:mountbatten:16309",
     "engine": "qwen3-tts",
-    "model": "hexgrad/Kokoro-82M speaks a reference paragraph in a regional-English voice or fixed blend (synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
+    "model": "hexgrad/Kokoro-82M speaks a reference paragraph in a regional-English voice or fixed blend (synthetic), its pitch moved by PSOLA (Praat, formants kept); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
     "licence": "Apache-2.0",
     "presents": "m",
     "reference_audio": "synthetic",
     "seed": 16309,
-    "accent_reference": "br-m_bm_george_+1.wav",
+    "accent_reference": "br-m_bm_george.wav",
+    "reference_processing": "br-m_bm_george, +1 st by PSOLA (134 -> 143 Hz; was the phase-vocoder brpool br-m_bm_george_+1)",
     "description": "A man in his late forties, speaking with a natural clipped upper-class English, naval officer accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: a viceroy recalling a decision, brisk and assured. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
     "status": "cast",
-    "reference_sha256": "e23f61923b609110",
+    "reference_sha256": "d14453775b57b181",
     "measured": {
-     "mos": 4.418,
      "accent_class": "england",
-     "accent_posterior": 0.992,
+     "accent_posterior": 0.658,
      "words_pass_rate": 1.0,
-     "f0_median_hz": 146.5,
-     "why": "MOS 4.418, england accent posterior 0.99, words 100% of 1 lines pass"
+     "dry2_decay_ms": [
+      [
+       220,
+       385
+      ]
+     ],
+     "voice_clean_floor_dbfs": [
+      -97.34
+     ],
+     "why": "dry2 (founder 2026-12-12): the phase-vocoder reference was the echo; re-taken from a PSOLA reference of the same Kokoro voice. Lines: E:R02"
     }
    }
   },
@@ -161,22 +187,30 @@
    "voice": {
     "id": "qwen3-tts:butler:17668",
     "engine": "qwen3-tts",
-    "model": "hexgrad/Kokoro-82M speaks a reference paragraph in a regional-English voice or fixed blend (synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
+    "model": "hexgrad/Kokoro-82M speaks a reference paragraph in a regional-English voice or fixed blend (synthetic), its pitch moved by PSOLA (Praat, formants kept); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
     "licence": "Apache-2.0",
     "presents": "m",
     "reference_audio": "synthetic",
     "seed": 17668,
-    "accent_reference": "br-m_bm_daniel0.8_am_adam_+2.wav",
+    "accent_reference": "br-m_bm_daniel0.8_am_adam.wav",
+    "reference_processing": "br-m_bm_daniel0.8_am_adam, +2 st by PSOLA (119 -> 133 Hz; was the phase-vocoder brpool br-m_bm_daniel0.8_am_adam_+2)",
     "description": "A man in his mid forties, speaking with a natural upper-class English, Cambridge accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: a parliamentarian speaking with quiet personal feeling. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
     "status": "cast",
-    "reference_sha256": "b82c0c65c9af956a",
+    "reference_sha256": "c89a4affc75934bc",
     "measured": {
-     "mos": 4.419,
      "accent_class": "england",
-     "accent_posterior": 0.997,
+     "accent_posterior": 1.0,
      "words_pass_rate": 1.0,
-     "f0_median_hz": 121.1,
-     "why": "MOS 4.419, england accent posterior 1.0, words 100% of 1 lines pass"
+     "dry2_decay_ms": [
+      [
+       300,
+       460
+      ]
+     ],
+     "voice_clean_floor_dbfs": [
+      -95.69
+     ],
+     "why": "dry2 (founder 2026-12-12): the phase-vocoder reference was the echo; re-taken from a PSOLA reference of the same Kokoro voice. Lines: T:R6"
     }
    }
   },
@@ -404,22 +438,30 @@
    "voice": {
     "id": "qwen3-tts:noel-baker:6040",
     "engine": "qwen3-tts",
-    "model": "hexgrad/Kokoro-82M speaks a reference paragraph in a regional-English voice or fixed blend (synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
+    "model": "hexgrad/Kokoro-82M speaks a reference paragraph in a regional-English voice or fixed blend (synthetic), its pitch moved by PSOLA (Praat, formants kept); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
     "licence": "Apache-2.0",
     "presents": "m",
     "reference_audio": "synthetic",
     "seed": 6040,
-    "accent_reference": "br-m_bm_lewis_-1.wav",
+    "accent_reference": "br-m_bm_lewis.wav",
+    "reference_processing": "br-m_bm_lewis, -1 st by PSOLA (94 -> 89 Hz; was the phase-vocoder brpool br-m_bm_lewis_-1)",
     "description": "A man in his late fifties, speaking with a natural educated southern English accent; native-sounding, never a caricature. A natural, resonant speaking voice. Register: a secretary of state's earnest statement to the House. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
     "status": "cast",
-    "reference_sha256": "ede5dfe077abcdce",
+    "reference_sha256": "8ead909c1bf93252",
     "measured": {
-     "mos": 4.414,
      "accent_class": "england",
-     "accent_posterior": 0.999,
+     "accent_posterior": 1.0,
      "words_pass_rate": 1.0,
-     "f0_median_hz": 81.6,
-     "why": "MOS 4.414, england accent posterior 1.0, words 100% of 1 lines pass"
+     "dry2_decay_ms": [
+      [
+       180,
+       375
+      ]
+     ],
+     "voice_clean_floor_dbfs": [
+      -87.59
+     ],
+     "why": "dry2 (founder 2026-12-12): the phase-vocoder reference was the echo; re-taken from a PSOLA reference of the same Kokoro voice. Lines: T:R9"
     }
    }
   },
