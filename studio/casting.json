@@ -227,23 +227,17 @@
     "partition-of-india": "sp-baldev-singh"
    },
    "voice": {
-    "id": "qwen3-tts:baldev-singh:10295",
-    "engine": "qwen3-tts",
-    "model": "ai4bharat/indic-parler-tts speaks a reference paragraph from a written description (Indian English, synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
+    "id": "kokoro:baldev-singh:10295",
+    "engine": "kokoro",
+    "model": "hexgrad/Kokoro-82M fixed style blend hm_psi 0.55 + hm_omega 0.35 + am_michael 0.1, speed 0.95 (CPU; no reference audio)",
     "licence": "Apache-2.0",
     "presents": "m",
     "reference_audio": "synthetic",
     "seed": 10295,
     "description": "A man in his mid forties, speaking English with a natural, unexaggerated Punjabi-inflected Indian English accent, as an educated person from Punjab (Sikh) of the 1940s would; fluent and native-sounding, never a caricature. A natural, resonant speaking voice. Register: a Sikh minister's sober public statement. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
     "status": "cast",
-    "reference_sha256": "cf2ce16cc0e48abb",
     "measured": {
-     "mos": 4.442,
-     "accent_class": "indian",
-     "accent_posterior": 1.0,
-     "words_pass_rate": 1.0,
-     "f0_median_hz": 118.6,
-     "why": "CoS 2026-12-11: Indian Assembly member keeps an Indian voice; distinctness 0.85 within 3 minutes, else up to 0.90 (logged)"
+     "why": "NFA v2.1 (2026-12-10): re-made on Kokoro; the placed WAVs are byte-identical to these takes (CoS check 2026-12-13)"
     }
    }
   },
@@ -544,23 +538,17 @@
     "partition-of-india": "sp-k-c-neogy"
    },
    "voice": {
-    "id": "qwen3-tts:k-c-neogy:94094",
-    "engine": "qwen3-tts",
-    "model": "ai4bharat/indic-parler-tts speaks a reference paragraph from a written description (Indian English, synthetic); Qwen/Qwen3-TTS-12Hz-0.6B-Base speaks every line in that voice",
+    "id": "kokoro:k-c-neogy:94094",
+    "engine": "kokoro",
+    "model": "hexgrad/Kokoro-82M fixed style blend hm_psi 1, speed 0.95 (CPU; no reference audio)",
     "licence": "Apache-2.0",
     "presents": "m",
     "reference_audio": "synthetic",
     "seed": 94094,
     "description": "A man in his early sixties, speaking English with a natural, unexaggerated Bengali-inflected Indian English accent, as an educated person from Bengal of the 1940s would; fluent and native-sounding, never a caricature. A natural, resonant speaking voice. Register: a minister's guarded, measured answer. Plain, sincere reading at a moderate pace, not theatrical. Clean close studio recording, no background noise.",
     "status": "cast",
-    "reference_sha256": "0629a179e9960056",
     "measured": {
-     "mos": 4.446,
-     "accent_class": "indian",
-     "accent_posterior": 0.519,
-     "words_pass_rate": 1.0,
-     "f0_median_hz": 132.7,
-     "why": "CoS 2026-12-11: Indian Assembly member keeps an Indian voice; distinctness 0.85 within 3 minutes, else up to 0.90 (logged)"
+     "why": "NFA v2.1 (2026-12-10): re-made on Kokoro; the placed WAVs are byte-identical to these takes (CoS check 2026-12-13)"
     }
    }
   },
