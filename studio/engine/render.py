@@ -346,10 +346,20 @@ def count_frames(path: Path) -> int:
     """Video packets in a file (one per frame for our H.264 encodes)."""
     r = subprocess.run([ffprobe(), "-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries",
                         "stream=nb_read_packets", "-of", "csv=p=0", str(path)], capture_output=True, text=True, timeout=600)
-    try:
-        return int(r.stdout.strip().split(",")[0])
-    except ValueError:
-        return -1
+    return parse_packet_count(r.stdout)
+
+
+def parse_packet_count(out: str) -> int:
+    """ffprobe's nb_read_packets output as an int, or -1. A Resolve MOV carries a stream group, so ffprobe 8 prints
+    the video stream twice ("69850\r\n\r\n69850"): the first non-empty line is the count."""
+    for line in (out or "").splitlines():
+        line = line.strip()
+        if line:
+            try:
+                return int(line.split(",")[0])
+            except ValueError:
+                return -1
+    return -1
 
 
 def engine_git() -> dict:
