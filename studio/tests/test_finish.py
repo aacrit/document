@@ -177,7 +177,10 @@ def test_a_polished_founder_line_passes_finish_and_a_replaced_one_is_refused(rou
     a = int(rec["start_sample"])
     b = min(a + len(take), len(prog))
     polished = prog.copy()
-    polished[a:b] += take[: b - a] * (10 ** (2.0 / 20) - 1)            # the leveler lifted the line 2 dB
+    seg = take[: b - a]
+    ride = np.linspace(10 ** (1 / 20), 10 ** (-1 / 20), len(seg))[:, None]    # a leveler's ride, +1 dB to -1 dB
+    lagged = np.roll(seg * ride, int(0.02 * R.AUDIO_RATE), axis=0)           # isolation's 20 ms latency
+    polished[a:b] += lagged - seg                                            # the programme keeps its loudness
     exp = _export(tmp_path, Path(rendered["master"]), polished.astype(np.float32), name="export-polished.mov")
     s = F.finish(film_safe, froute, exp)
     fin = json.loads((froute / "sources.json").read_text(encoding="utf-8"))["finish"]
