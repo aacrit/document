@@ -111,3 +111,83 @@ def test_a_route_from_a_draft_run_is_refused(route, tmp_path):
 def test_edited_windows_cover_each_span():
     assert F.edited_windows({"spans": [{"start_frame": 24, "end_frame": 48}]}, 24.0, 100) == set(range(10, 21))
     assert F.edited_windows(None, 24.0, 100) == set()
+
+
+# the narration polish (founder, 2026-12-14): Voice Isolation and Dialogue Leveler on the founder's narration in Resolve
+
+def _speechlike(seconds: float, seed: int = 0) -> np.ndarray:
+    """Noise under a syllable-rate envelope with pauses: a stand-in for a read."""
+    rng = np.random.default_rng(seed)
+    n = int(seconds * R.AUDIO_RATE)
+    t = np.arange(n) / R.AUDIO_RATE
+    env = np.clip(np.sin(2 * np.pi * 3.1 * t) * np.sin(2 * np.pi * 0.37 * t + 0.4), 0, None)
+    x = rng.standard_normal(n) * 0.1 * env
+    return np.stack([x, x], axis=1)
+
+
+def test_polish_line_accepts_the_take_levelled_and_delayed():
+    take = _speechlike(4.0)
+    hop = int(0.01 * R.AUDIO_RATE)
+    gain = np.repeat(np.linspace(0.6, 1.6, len(take) // hop + 1), hop)[: len(take), None]   # a leveler's ride
+    polished = np.roll(take * gain, int(0.03 * R.AUDIO_RATE), axis=0)                       # isolation's latency
+    m = F.polish_line(polished, take)
+    assert m["corr"] >= F.POLISH_CORR_MIN and abs(m["level_db"]) <= F.POLISH_LEVEL_DB and m["lag_ms"] in range(20, 41)
+
+
+def test_polish_line_refuses_other_words_or_silence():
+    take = _speechlike(4.0, seed=1)
+    other = np.roll(_speechlike(4.0, seed=2), int(0.9 * R.AUDIO_RATE), axis=0)
+    assert F.polish_line(other, take)["corr"] < F.POLISH_CORR_MIN
+    m = F.polish_line(np.zeros_like(take), take)
+    assert m["corr"] is None or m["corr"] < F.POLISH_CORR_MIN
+
+
+def test_polished_lines_are_the_founders_human_narration_only():
+    sj = {"lines": [{"id": "a", "kind": "narration", "class": "human"},
+                    {"id": "b", "kind": "narration", "class": "clone"},
+                    {"id": "c", "kind": "reading", "class": "human"},
+                    {"id": "d", "kind": "narration", "class": "computer"}]}
+    assert [r["id"] for r in F.polished_lines(sj)] == ["a"]
+
+
+def test_line_windows_pad_each_line():
+    lines = [{"start_sample": R.AUDIO_RATE, "samples": R.AUDIO_RATE}]
+    assert F.line_windows(lines, 100, pad_s=0.2) == set(range(8, 23))
+
+
+def _founder_route(route: Path, tmp: Path) -> tuple[Path, dict]:
+    """The fixture route with its first narration line marked as the founder's read."""
+    import shutil
+    copy = tmp / "route-founder"
+    shutil.copytree(route, copy, ignore=shutil.ignore_patterns("master.mp4", "sources.json"))
+    p = copy / "stems" / "stems.json"
+    sj = json.loads(p.read_text(encoding="utf-8"))
+    rec = next(r for r in sj["lines"] if r.get("kind") == "narration")
+    rec["class"] = "human"
+    p.write_text(json.dumps(sj), encoding="utf-8")
+    return copy, rec
+
+
+def test_a_polished_founder_line_passes_finish_and_a_replaced_one_is_refused(route, rendered, film_safe, tmp_path):
+    import soundfile as sf
+    froute, rec = _founder_route(route, tmp_path)
+    sj = json.loads((froute / "stems" / "stems.json").read_text(encoding="utf-8"))
+    prog = F.stems_programme(froute, sj)
+    take, _ = sf.read(str(froute / "stems" / rec["file"]), dtype="float64", always_2d=True)
+    a = int(rec["start_sample"])
+    b = min(a + len(take), len(prog))
+    polished = prog.copy()
+    seg = take[: b - a]
+    ride = np.linspace(10 ** (1 / 20), 10 ** (-1 / 20), len(seg))[:, None]    # a leveler's ride, +1 dB to -1 dB
+    lagged = np.roll(seg * ride, int(0.02 * R.AUDIO_RATE), axis=0)           # isolation's 20 ms latency
+    polished[a:b] += lagged - seg                                            # the programme keeps its loudness
+    exp = _export(tmp_path, Path(rendered["master"]), polished.astype(np.float32), name="export-polished.mov")
+    s = F.finish(film_safe, froute, exp)
+    fin = json.loads((froute / "sources.json").read_text(encoding="utf-8"))["finish"]
+    assert s["null"]["n_outside"] == 0 and fin["narration_polish"]["judged"] == 1
+    assert fin["narration_polish"]["min_corr"] >= F.POLISH_CORR_MIN
+    swapped = prog.copy()
+    swapped[a:b] -= take[: b - a]                                        # the line gone: not the take any more
+    exp2 = _export(tmp_path, Path(rendered["master"]), swapped.astype(np.float32), name="export-swapped.mov")
+    with pytest.raises(R.Refused, match="narration polish"):
+        F.finish(film_safe, froute, exp2)

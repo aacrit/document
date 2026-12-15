@@ -11,9 +11,14 @@ sound can be checked to the sample. In order, stopping at the first refusal:
 2. the plan: the film planned again as a final (no placeholder media), its frames and shots those of the layers;
 3. the export: its frame count and rate the plan's, two channels of PCM at 48 kHz;
 4. the sound: every 100 ms window of the export against the stems placed as the timeline places them (``null``),
-   outside the spans ``--edits`` declares (loom's diff of the timeline: what the founder changed); then the
+   outside the spans ``--edits`` declares (loom's diff of the timeline: what the founder changed) and outside the
+   founder's own narration, which Resolve polishes (step 4b); then the
    programme's loudness (-18 LUFS within 0.5) and true peak (at most -1.5 dBTP) and A58's per-section phase and mono
    fold, on the export;
+4b. the narration polish (founder, 2026-12-14): the founder's narration track carries Resolve's Voice Isolation and
+   Dialogue Leveler as a declared, standing step, so it is not nulled. Inside each founder narration line the export
+   less every other stem must still be that line: its level envelope correlated with the take's (at most
+   ``POLISH_LAG_S`` off) and its voiced level within ``POLISH_LEVEL_DB``. Readings and archival voices null as before.
 5. the picture: one frame a shot (and the middle of every dissolve and dip) against its rebuild from the layers
    (``layers.compose_layers``), outside the edited spans: a wrong alpha mode, a missing overlay or a wrong transition
    shows here;
@@ -45,6 +50,11 @@ NULL_MAX_DBFS = -90.0                  # a window's residual RMS: 24-bit PCM thr
 LOUD_TOL_LU = 0.5
 PSNR_MIN_DB = 30.0                     # one frame against its rebuild (the export is a lossy H.264)
 PSNR_MEDIAN_MIN_DB = 36.0
+POLISH_PAD_S = 0.2                     # the polish's own tail either side of a narration line
+POLISH_CORR_MIN = 0.8                  # level envelope (dB, 10 ms) of the export's narration against the take's
+POLISH_LAG_S = 0.06                    # Voice Isolation's latency allowance
+POLISH_LEVEL_DB = 10.0                 # the leveler's room: voiced level within this of the take's
+POLISH_VOICED_DB = 35.0                # a take's voiced frames: within this of its loudest
 
 
 class FinishRefused(R.Refused):
@@ -82,12 +92,18 @@ def route_records(route: Path) -> tuple[dict, dict]:
     return lj, sj
 
 
-def stems_programme(route: Path, sj: dict) -> np.ndarray:
-    """Every stems file placed at its start sample, as loom's timeline places them: the programme (n, 2)."""
+def polished_lines(sj: dict) -> list[dict]:
+    """The founder's own narration lines (a human read, not a clone): the ones Resolve polishes (2026-12-14)."""
+    return [r for r in sj.get("lines") or [] if r.get("kind") == "narration" and r.get("class") == "human"]
+
+
+def stems_programme(route: Path, sj: dict, *, without: set[str] | frozenset = frozenset()) -> np.ndarray:
+    """Every stems file placed at its start sample, as loom's timeline places them: the programme (n, 2). Lines whose
+    id is in ``without`` are left out."""
     import soundfile as sf
     n = int(sj["length_samples"])
     total = np.zeros((n, 2), np.float64)
-    for rec in sj["beds"] + sj["regions"] + sj["lines"]:
+    for rec in sj["beds"] + sj["regions"] + [r for r in sj["lines"] if r.get("id") not in without]:
         x, _ = sf.read(str(route / "stems" / rec["file"]), dtype="float64", always_2d=True)
         hd = rec.get("handles") or {}                  # a region's handles: placed from head_samples in, tail cut
         if hd:
@@ -119,6 +135,73 @@ def edited_windows(edits: dict | None, fps: float, n_win: int) -> set[int]:
         b = int(math.ceil(e["end_frame"] / fps / WINDOW_S))
         out.update(range(max(0, a), min(n_win, b + 1)))
     return out
+
+
+def line_windows(lines: list[dict], n_win: int, pad_s: float = POLISH_PAD_S) -> set[int]:
+    """The 100 ms windows each line (start_sample, samples) touches, padded either side."""
+    out: set[int] = set()
+    for r in lines:
+        a = (int(r["start_sample"]) / R.AUDIO_RATE - pad_s) / WINDOW_S
+        b = ((int(r["start_sample"]) + int(r["samples"])) / R.AUDIO_RATE + pad_s) / WINDOW_S
+        out.update(range(max(0, int(math.floor(a))), min(n_win, int(math.ceil(b)) + 1)))
+    return out
+
+
+def _env_db(x: np.ndarray, hop: int) -> np.ndarray:
+    m = x.mean(axis=1) if x.ndim == 2 else x
+    k = len(m) // hop
+    return 10 * np.log10(np.mean(m[: k * hop].reshape(k, hop) ** 2, axis=1) + 1e-12)
+
+
+def polish_line(residual: np.ndarray, take: np.ndarray) -> dict:
+    """The export's narration (the export less every other stem) against the take it must still be: the best
+    correlation of their 10 ms level envelopes over the take's voiced frames within +-POLISH_LAG_S, and the voiced
+    level difference (dB)."""
+    hop = int(0.01 * R.AUDIO_RATE)
+    e_t, e_r = _env_db(take, hop), np.maximum(_env_db(residual, hop), -120.0)
+    n = min(len(e_t), len(e_r))
+    e_t, e_r = e_t[:n], e_r[:n]
+    voiced = e_t > (e_t.max() - POLISH_VOICED_DB if n else 0)
+    if n == 0 or voiced.sum() < 10:
+        return {"corr": None, "lag_ms": None, "level_db": None, "voiced_frames": int(voiced.sum()) if n else 0}
+    best, lag = -1.0, 0
+    L = int(round(POLISH_LAG_S / 0.01))
+    idx = np.flatnonzero(voiced)
+    for d in range(-L, L + 1):
+        j = idx + d
+        ok = (j >= 0) & (j < n)
+        a, b = e_t[idx[ok]], e_r[j[ok]]
+        if len(a) < 10 or a.std() < 1e-9 or b.std() < 1e-9:
+            continue
+        c = float(np.corrcoef(a, b)[0, 1])
+        if c > best:
+            best, lag = c, d
+    j = idx + lag
+    ok = (j >= 0) & (j < n)
+    level = float(10 * np.log10(np.mean(10 ** (e_r[j[ok]] / 10)) / np.mean(10 ** (e_t[idx[ok]] / 10))))
+    return {"corr": round(best, 3), "lag_ms": lag * 10, "level_db": round(level, 2), "voiced_frames": int(voiced.sum())}
+
+
+def polish_check(route: Path, audio: np.ndarray, other: np.ndarray, lines: list[dict], skip: set[int]) -> dict:
+    """Step 4b over every founder narration line; a line inside a declared edit is reported, not judged."""
+    import soundfile as sf
+    w = int(WINDOW_S * R.AUDIO_RATE)
+    rows, bad = [], []
+    for r in lines:
+        a, n = int(r["start_sample"]), int(r["samples"])
+        if any(k in skip for k in range(a // w, (a + n) // w + 1)):
+            rows.append({"id": r["id"], "edited": True})
+            continue
+        take, _ = sf.read(str(route / "stems" / r["file"]), dtype="float64", always_2d=True)
+        b = min(a + len(take), len(audio), len(other))
+        res = audio[a:b].astype(np.float64) - other[a:b]
+        m = dict(polish_line(res, take[: b - a]), id=r["id"])
+        rows.append(m)
+        if m["corr"] is None or m["corr"] < POLISH_CORR_MIN or abs(m["level_db"]) > POLISH_LEVEL_DB:
+            bad.append(m)
+    corrs = [x["corr"] for x in rows if x.get("corr") is not None]
+    return {"lines": len(lines), "judged": len(corrs), "min_corr": min(corrs) if corrs else None, "rows": rows,
+            "bad": bad}
 
 
 def null_test(export: np.ndarray, want: np.ndarray, skip: set[int]) -> dict:
@@ -238,8 +321,9 @@ def _finish(film, route, export, edits, drp, resolve_version, journal) -> dict:
     _need(ast.get("codec_name", "").startswith("pcm_") and int(ast.get("channels") or 0) == 2
           and int(ast.get("sample_rate") or 0) == R.AUDIO_RATE,
           f"the export's sound is {ast}: render it from Resolve with Linear PCM, stereo, 48 kHz (a MOV)")
-    # the sound against the stems
-    want = stems_programme(route, sj)
+    # the sound against the stems; the founder's narration is polished in Resolve (step 4b), not nulled
+    polished = polished_lines(sj)
+    want = stems_programme(route, sj, without={r["id"] for r in polished})
     fps = R.fps_of(plan)
     nw = min(len(audio), len(want)) // int(WINDOW_S * R.AUDIO_RATE)
     from studio.engine import reels as RL
@@ -254,13 +338,21 @@ def _finish(film, route, export, edits, drp, resolve_version, journal) -> dict:
                      evidence=dict(sp, export_rms_dbfs=round(20 * math.log10(max(rms, 1e-12)), 1),
                                    note="the founder enabled this reel's own sound: its span is not nulled; the score "
                                         "stays as placed (A60's archival windows are the founder's to judge here)"))
-    nt = null_test(audio, want, skip)
+    nt = null_test(audio, want, skip | line_windows(polished, nw))
     len_ok = abs(len(audio) - len(want)) <= int(R.AUDIO_RATE / fps)
     ok = len_ok and nt["n_outside"] == 0
     journal.lint("finish-null", ok, stage="finish", phase="post-render", grammar="A58, A60",
                  evidence=dict(nt, threshold_dbfs=NULL_MAX_DBFS, edits=(edits or {}).get("spans")))
     _need(ok, f"the export's sound differs from the engine's mix outside the declared edits: {nt['n_outside']} windows "
               f"(first {nt['over_outside_edits'][:3]}); lengths {len(audio)} and {len(want)} samples")
+    pc = polish_check(route, audio, want, polished, skip)
+    journal.lint("finish-narration-polish", not pc["bad"], stage="finish", phase="post-render",
+                 grammar="founder 2026-12-14 (narration polish), A58",
+                 evidence=dict(pc, corr_min=POLISH_CORR_MIN, lag_s=POLISH_LAG_S, level_db=POLISH_LEVEL_DB,
+                               note="Voice Isolation and Dialogue Leveler on the founder's narration: a declared, "
+                                    "standing step; each line must still be the take"))
+    _need(not pc["bad"], f"the founder's narration in the export is not the take it should be (narration polish): "
+                         f"{pc['bad'][:3]}")
     del want
     loud = R._measure(audio)
     lok = abs(loud["input_i"] - R.TARGET_LUFS) <= LOUD_TOL_LU and loud["input_tp"] <= R.TARGET_TP
@@ -305,6 +397,7 @@ def _finish(film, route, export, edits, drp, resolve_version, journal) -> dict:
            "layers_run": lj.get("run"), "stems_run": sj.get("run"),
            "retimed": json.loads((route / "retime.json").read_text(encoding="utf-8")).get("changes")
            if (route / "retime.json").is_file() and lj.get("retimed") else None,
+           "narration_polish": {k: pc[k] for k in ("lines", "judged", "min_corr")},
            "edits": (edits or {}).get("spans") or [], "null": {k: nt[k] for k in ("windows", "worst_dbfs", "over")},
            "picture": {"frames": len(scores), "median_psnr_db": round(med, 2)}}
     extra = {"loudness": {"output_i": mloud["input_i"], "output_tp": mloud["input_tp"], "output_lra": mloud["input_lra"],
